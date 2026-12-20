@@ -79,7 +79,29 @@ class TdlibEngine(
             "Gunakan nomor internasional, contoh +628123456789"
         }
         send(JSONObject().put("@type", "setAuthenticationPhoneNumber")
-            .put("phone_number", phoneNumber))
+            .put("phone_number", phoneNumber)
+            .put("settings", JSONObject.NULL))
+    }
+
+    fun submitEmailAddress(email: String) {
+        require(android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) { "Alamat email tidak valid" }
+        send(JSONObject().put("@type", "setAuthenticationEmailAddress")
+            .put("email_address", email.trim()))
+    }
+
+    fun submitEmailCode(code: String) {
+        require(code.isNotBlank()) { "Kode email tidak boleh kosong" }
+        val codeObject = JSONObject().put("@type", "emailAddressAuthenticationCode").put("code", code.trim())
+        send(JSONObject().put("@type", "checkAuthenticationEmailCode").put("code", codeObject))
+    }
+
+    fun registerUser(firstName: String, lastName: String) {
+        require(firstName.trim().length in 1..64) { "Nama depan harus 1–64 karakter" }
+        require(lastName.trim().length <= 64) { "Nama belakang terlalu panjang" }
+        send(JSONObject().put("@type", "registerUser")
+            .put("first_name", firstName.trim())
+            .put("last_name", lastName.trim())
+            .put("disable_notification", false))
     }
 
     fun submitCode(code: String) {
