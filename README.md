@@ -1,0 +1,39 @@
+# TDSE — Telegram Drive Secure Edition
+
+TDSE is a separate Android client project intended to provide a security-focused Telegram file workspace. It uses its own Android application ID, com.shofyan173.tdse, and does not share private app storage or Telegram sessions with Telegram Drive or the official Telegram app.
+
+## Current implementation status
+
+This repository is under active development and is not yet a usable Telegram client.
+
+Implemented foundation:
+- Android/Kotlin application scaffold with Jetpack Compose.
+- Separate application identity and Android 7.0+ minimum API (API 24).
+- Android Keystore AES-256-GCM secret vault, with secret names authenticated as AES-GCM additional data.
+- Screenshot and recent-task preview protection via FLAG_SECURE.
+- Optional biometric / device-credential app gate.
+- Local Android document picker.
+- Backup disabled for the app and explicit exclusion rules for local secret preferences.
+- GitHub Actions debug APK build workflow.
+
+Not implemented yet:
+- Telegram authorization and session lifecycle.
+- TDLib native Android libraries and bindings.
+- Telegram chat/file browser.
+- Upload/download queue, progress, retries, and cancellation.
+- Encrypted Telegram database initialization and recovery UX.
+- Release signing and device-level security testing.
+
+Do not use this build to access a Telegram account or store irreplaceable files. No Telegram login is available yet.
+
+## Build
+
+The GitHub Actions workflow builds a debug APK on pushes to rebuild/** and on pull requests targeting main. Debug artifacts are not release-signed.
+
+## Security
+
+Read SECURITY.md and docs/SECURITY_MODEL.md. Never send OTPs, Telegram passwords, API hashes, session files, keystore files, or signing passwords to contributors or chat assistants.
+
+## License
+
+The planned Telegram engine is TDLib, licensed under the Boost Software License. Any code reused from Telegram Drive must retain its original GPL-3.0-only obligations and notices. See LICENSE-AND-NOTICES.md before adding upstream code.
