@@ -60,6 +60,7 @@ jobs:
       - name: Build OpenSSL and TDLib for Android
         working-directory: third_party/tdlib/example/android
         run: |
+          set -euxo pipefail
           # TDSE ships ARM phones only; skip unused x86 OpenSSL builds.
           sed -i 's/ x86_64 x86//g' build-openssl.sh
           # Use both runner cores for the TDLib host and Android native builds.
