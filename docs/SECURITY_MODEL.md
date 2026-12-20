@@ -3,6 +3,7 @@
 ## Trust boundaries
 
 - Telegram network/API: handled by the official TDLib JSON-JNI client integration; the native build and device behavior still require verification.
+- Saved Messages: a Telegram Cloud Chat. It uses client-server/server-client encryption, not end-to-end encryption. Secret Chats are end-to-end encrypted but are device-specific and not part of Telegram Cloud, so they are not the storage backend for this drive workflow.
 - Local Telegram database: configured for TDLib encryption with a random 256-bit key held in the Keystore-backed vault.
 - TDSE small secrets: encrypted with AES-256-GCM using a non-exportable Android Keystore key.
 - UI surfaces: protected with Android FLAG_SECURE; app lock uses AndroidX BiometricPrompt.
@@ -20,4 +21,4 @@
 
 ## Known limitations
 
-The TDLib bridge, phone/code/password/email/registration flows, Saved Messages file listing, upload/download, export, and explicit logout are implemented in source but have not yet passed a successful end-to-end CI build and real-device validation. Password recovery, QR/passkey authorization, full chat/folder browsing, transfer retry/resume/cancellation, and background transfer service are still incomplete. Downloaded cache files are app-private and rely on Android device file-based encryption; they are not separately encrypted by TDSE. The app lock is a UI gate and does not make a rooted or compromised device safe. This project is not yet a hardened or release-ready Telegram client.
+The TDLib bridge, phone/code/password/email/registration flows, Saved Messages file listing, upload/download, export, and explicit logout are implemented in source but have not yet passed a successful end-to-end CI build and real-device validation. Do not upload highly sensitive documents to Saved Messages: Telegram documents Cloud Chats as client-server/server-client encrypted, while only Secret Chats use end-to-end encryption; Secret Chats are not cloud-synced. Password recovery, QR/passkey authorization, full chat/folder browsing, transfer retry/resume/cancellation, and background transfer service are still incomplete. Downloaded cache files are app-private and rely on Android device file-based encryption; they are not separately encrypted by TDSE. The app lock is a UI gate and does not make a rooted or compromised device safe. This project is not yet a hardened or release-ready Telegram client.
