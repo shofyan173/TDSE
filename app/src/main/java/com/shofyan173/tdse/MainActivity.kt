@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -336,7 +338,7 @@ private fun TdseHome(
 
     MaterialTheme {
         Scaffold(topBar = { TopAppBar(title = { Text("TDSE") }) }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (!unlocked) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -455,7 +457,6 @@ private fun TdseHome(
                     Text("File perangkat", style = MaterialTheme.typography.titleMedium)
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) {
                         androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
-                        Spacer(Modifier.height(0.dp))
                         Text(" Pilih file dari perangkat")
                     }
                     if (selectedUris.isNotEmpty()) {
