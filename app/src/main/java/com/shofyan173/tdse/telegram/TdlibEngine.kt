@@ -198,10 +198,16 @@ class TdlibEngine(
                 }
                 else -> null
             } ?: continue
-            val fileObject = media.optJSONObject("file")
-                ?: media.optJSONObject("photo")
-                ?: media.optJSONObject("video")
-                ?: media.optJSONObject("voice")
+            val fileField = when (contentType) {
+                "messageDocument" -> "document"
+                "messageVideo", "messageVideoNote" -> "video"
+                "messageAudio" -> "audio"
+                "messageAnimation" -> "animation"
+                "messageVoiceNote" -> "voice"
+                "messagePhoto" -> "photo"
+                else -> ""
+            }
+            val fileObject = media.optJSONObject(fileField)
             val fileId = fileObject?.optInt("id") ?: 0
             if (fileId <= 0) continue
             val name = when (contentType) {
