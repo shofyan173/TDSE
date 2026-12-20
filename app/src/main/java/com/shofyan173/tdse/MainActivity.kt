@@ -198,7 +198,8 @@ class MainActivity : FragmentActivity() {
                     val name = queryDisplayName(uri)
                     val directory = File(cacheDir, "tdse_uploads").apply { mkdirs() }
                     val safeName = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100)
-                    val target = File(directory, "${UUID.randomUUID()}_${safeName.ifBlank { "file.bin" }}")
+                    val uploadFolder = File(directory, UUID.randomUUID().toString()).apply { mkdirs() }
+                    val target = File(uploadFolder, safeName.ifBlank { "file.bin" })
                     contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
                     } ?: error("Tidak dapat membaca file yang dipilih")
