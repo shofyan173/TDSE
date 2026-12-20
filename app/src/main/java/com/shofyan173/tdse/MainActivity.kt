@@ -3,9 +3,9 @@ package com.shofyan173.tdse
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.shofyan173.tdse.security.PrivacyGuard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,7 +31,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.dp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PrivacyGuard.enable(this)
         setContent { TdseHome() }
     }
 }
@@ -49,12 +49,12 @@ private data class HomeAction(val title: String, val subtitle: String, val icon:
 @Composable
 private fun TdseHome() {
     val actions = listOf(
-        HomeAction("Penyimpanan Telegram", "Hubungkan akun untuk melihat file", Icons.Rounded.Cloud),
-        HomeAction("Folder", "Kelola folder dan koleksi", Icons.Rounded.Folder),
-        HomeAction("Unggah", "Kirim file ke Telegram", Icons.Rounded.Upload),
-        HomeAction("Unduh", "Simpan file ke perangkat", Icons.Rounded.Download),
-        HomeAction("Keamanan", "Kunci aplikasi dan perlindungan data", Icons.Rounded.Lock),
-        HomeAction("Pengaturan", "Preferensi dan informasi aplikasi", Icons.Rounded.Settings)
+        HomeAction("Penyimpanan Telegram", "Integrasi akun Telegram belum tersedia", Icons.Rounded.Cloud),
+        HomeAction("Folder", "Organisasi file akan tersedia setelah koneksi", Icons.Rounded.Folder),
+        HomeAction("Unggah", "Transfer Telegram belum diaktifkan", Icons.Rounded.Upload),
+        HomeAction("Unduh", "Transfer Telegram belum diaktifkan", Icons.Rounded.Download),
+        HomeAction("Keamanan", "Penyimpanan rahasia terenkripsi", Icons.Rounded.Lock),
+        HomeAction("Pengaturan", "Preferensi aplikasi", Icons.Rounded.Settings)
     )
 
     MaterialTheme {
@@ -73,7 +73,8 @@ private fun TdseHome() {
                         Spacer(Modifier.height(6.dp))
                         Text("Ruang kerja file pribadi yang mengutamakan keamanan.")
                         Spacer(Modifier.height(12.dp))
-                        Text("TAHAP FONDASI · BELUM TERHUBUNG KE TELEGRAM", style = MaterialTheme.typography.labelSmall)
+                        Text("FONDASI KEAMANAN AKTIF · KONEKSI TELEGRAM BELUM TERSEDIA",
+                            style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 Text("Menu utama", style = MaterialTheme.typography.titleMedium)
