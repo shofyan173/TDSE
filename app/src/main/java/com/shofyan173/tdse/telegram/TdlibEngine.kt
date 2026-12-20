@@ -9,6 +9,7 @@ import org.json.JSONObject
 import com.shofyan173.tdse.security.SecretVault
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -51,6 +52,7 @@ class TdlibEngine(
     private val parametersSent = AtomicBoolean(false)
     private val readyHandled = AtomicBoolean(false)
     private val requestCounter = AtomicLong(0)
+    private val closedLatch = CountDownLatch(1)
     @Volatile private var clientId: Int = -1
     @Volatile private var selfUserId: Long = 0
     @Volatile private var savedMessagesChatId: Long = 0
@@ -165,6 +167,7 @@ class TdlibEngine(
     fun close() {
         if (running.get()) {
             runCatching { send(JSONObject().put("@type", "close")) }
+            runCatching { closedLatch.await(2, TimeUnit.SECONDS) }
             running.set(false)
         }
         executor.shutdown()
@@ -237,6 +240,7 @@ class TdlibEngine(
             }
             "authorizationStateClosed" -> {
                 listener.onClosed()
+                closedLatch.countDown()
                 running.set(false)
                 executor.shutdown()
             }
