@@ -29,9 +29,15 @@ Not implemented yet:
 
 This is still a development build. Do not store irreplaceable files until the release gate is passed.
 
+## First connection
+
+TDSE requires a Telegram API ID and API hash created by the account owner at https://my.telegram.org. They are entered locally in the app; the API hash is encrypted in Android Keystore storage. TDSE does not contain shared API credentials and does not import Telegram Drive's private session. Sign in as a new client session; the original Telegram Drive app remains separate.
+
+Never share Telegram OTPs, two-step passwords, API hashes, session databases, or signing keys with anyone.
+
 ## Build
 
-The GitHub Actions workflow builds a debug APK on pushes to rebuild/** and on pull requests targeting main. Debug artifacts are not release-signed.
+The GitHub Actions workflow builds a debug APK on pushes to rebuild/** and on pull requests targeting main. Debug artifacts are development-signed, not release-signed.
 
 ## Security
 
