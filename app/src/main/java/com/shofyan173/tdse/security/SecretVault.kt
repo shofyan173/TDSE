@@ -37,12 +37,14 @@ class SecretVault(context: Context) {
     @Synchronized
     fun get(name: String): String? {
         require(name.matches(Regex("[a-zA-Z0-9_.-]{1,80}"))) { "Invalid secret name" }
-        val encrypted = preferences.getString("$name.ciphertext", null) ?: return null
-        val iv = preferences.getString("$name.iv", null) ?: return null
+        val encrypted = preferences.getString("$name.ciphertext", null)
+        val iv = preferences.getString("$name.iv", null)
+        if (encrypted == null && iv == null) return null
+        check(encrypted != null && iv != null) { "Encrypted secret entry is incomplete" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
-            getOrCreateKey(),
+            getExistingKey(),
             GCMParameterSpec(TAG_LENGTH_BITS, Base64.decode(iv, Base64.NO_WRAP))
         )
         cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
@@ -55,6 +57,12 @@ class SecretVault(context: Context) {
         check(preferences.edit().remove("$name.ciphertext").remove("$name.iv").commit()) {
             "Unable to remove encrypted secret"
         }
+    }
+
+    private fun getExistingKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            ?: throw IllegalStateException("Keystore key is missing; encrypted secrets cannot be recovered")
     }
 
     private fun getOrCreateKey(): SecretKey {
