@@ -13,4 +13,4 @@ TdlibEngine currently:
 - Handles authorization-state updates and the initial phone/code/password steps.
 - Exposes basic chat history and file download requests.
 
-The engine still needs UI integration, request correlation, complete error handling, account lifecycle controls, and end-to-end transfer testing before release.
+The current UI now connects the engine to phone/code/password authorization, discovers the Saved Messages chat, lists recent media files, uploads selected local documents, downloads remote files, and exports completed downloads with Android's document picker.\n\nRemaining work includes full authorization state coverage, request correlation and structured error handling, pagination and chat/folder browsing, transfer cancellation/retry/resume, background operation, temporary upload cleanup, and end-to-end device testing before release.
