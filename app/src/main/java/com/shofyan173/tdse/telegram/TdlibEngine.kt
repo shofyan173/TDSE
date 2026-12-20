@@ -326,7 +326,7 @@ class TdlibEngine(
             .put("use_secret_chats", false)
             .put("api_id", apiId)
             .put("api_hash", apiHash)
-            .put("system_language_code", Locale.getDefault().toLanguageTag().ifBlank { "en" })
+            .put("system_language_code", Locale.getDefault().language.ifBlank { "en" })
             .put("device_model", Build.MODEL ?: "Android")
             .put("system_version", Build.VERSION.RELEASE ?: "")
             .put("application_version", "1.0.0")
