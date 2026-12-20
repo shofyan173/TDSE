@@ -17,6 +17,7 @@ Implemented foundation:
 - Pinned official TDLib JSON-JNI Android build pipeline in GitHub Actions.
 - Telegram login flow for phone number, one-time code, two-step password, email verification, and optional account registration with explicit terms consent.
 - Saved Messages file list, document upload, file download, and export through Android's document picker.
+- Confirmed TDLib logout flow that destroys its local session data and removes the local database key.
 - GitHub Actions debug APK build workflow.
 
 Not implemented yet:
