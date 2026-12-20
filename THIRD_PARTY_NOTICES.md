@@ -14,7 +14,7 @@ The supplied Telegram Drive v4.7.0 source snapshot is licensed GPL-3.0-only. TDS
 
 ## OpenSSL
 
-The TDLib Android native build statically links OpenSSL 1.1.1w. It is distributed under the OpenSSL License and the original SSLeay license. The complete license text is packaged in the APK at assets/third_party/OPENSSL_LICENSE.txt.
+The TDLib Android native build statically links OpenSSL 3.5.10 LTS. It is distributed under Apache License 2.0. The exact upstream license text is packaged in the APK at assets/third_party/OPENSSL_LICENSE.txt. OpenSSL 3.5 LTS is supported through April 8, 2030.
 
 ## AndroidX
 
