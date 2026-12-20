@@ -64,7 +64,7 @@ jobs:
           sed -i 's/ x86_64 x86//g' build-openssl.sh
           # Use both runner cores for the TDLib host and Android native builds.
           sed -i 's/cmake --build \./cmake --build . --parallel 2/g' build-tdlib.sh
-          ./build-openssl.sh "$ANDROID_HOME" "28.0.13004108" third-party/openssl
+          ./build-openssl.sh "$ANDROID_HOME" "28.0.13004108" third-party/openssl "openssl-3.5.10"
           ./build-tdlib.sh "$ANDROID_HOME" "28.0.13004108" third-party/openssl c++_static JSONJava 24 "arm64-v8a armeabi-v7a"
 
       - name: Package TDLib Java binding and native libraries
