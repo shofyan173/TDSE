@@ -64,6 +64,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var secretVault: SecretVault
     private var unlockedState by mutableStateOf(false)
     private var promptInProgress = false
+    private var logoutRequested = false
     private var engine: TdlibEngine? = null
     private var connectionState by mutableStateOf("Belum tersambung")
     private var authorizationState by mutableStateOf("Belum dimulai")
@@ -123,6 +124,7 @@ class MainActivity : FragmentActivity() {
                     .onFailure { errorMessage = it.message ?: "Kode email tidak valid" } },
                 onRegister = { first, last -> runCatching { engine?.registerUser(first, last) }
                     .onFailure { errorMessage = it.message ?: "Pendaftaran gagal" } },
+                onLogout = { logoutTelegram() },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onDownload = { file ->
                     runCatching {
@@ -187,13 +189,49 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-                override fun onError(message: String) { runOnUiThread { errorMessage = message } }
-                override fun onClosed() { runOnUiThread { connectionState = "Koneksi ditutup" } }
+                override fun onError(message: String) {
+                    runOnUiThread {
+                        errorMessage = message
+                        if (logoutRequested) logoutRequested = false
+                    }
+                }
+                override fun onClosed() {
+                    runOnUiThread {
+                        if (logoutRequested) {
+                            runCatching { secretVault.remove("tdlib.database_key") }
+                                .onFailure { errorMessage = "Sesi ditutup, tetapi kunci lokal gagal dihapus." }
+                            logoutRequested = false
+                            engine = null
+                            savedMessagesChatId = 0L
+                            remoteFiles = emptyList()
+                            downloadedPath = null
+                            connectionState = "Keluar dari akun"
+                            authorizationState = "authorizationStateClosed"
+                            transferMessage = "Sesi Telegram dan data lokal dihapus oleh TDLib."
+                        } else {
+                            connectionState = "Koneksi ditutup"
+                        }
+                    }
+                }
             }).also { it.start() }
         }.onFailure {
             connectionState = "Gagal memulai"
             errorMessage = it.message ?: "Tidak dapat memulai mesin Telegram."
         }
+    }
+
+    private fun logoutTelegram() {
+        if (engine == null || authorizationState != "authorizationStateReady") {
+            errorMessage = "Tidak ada sesi Telegram aktif untuk dikeluarkan."
+            return
+        }
+        logoutRequested = true
+        connectionState = "Mengeluarkan akun dan menghapus data lokal…"
+        runCatching { engine?.logOut() }
+            .onFailure {
+                logoutRequested = false
+                errorMessage = it.message ?: "Logout tidak dapat dimulai."
+            }
     }
 
     private fun uploadSelectedFiles(uris: List<Uri>) {
@@ -301,6 +339,7 @@ private fun TdseHome(
     onEmail: (String) -> Unit,
     onEmailCode: (String) -> Unit,
     onRegister: (String, String) -> Unit,
+    onLogout: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onDownload: (RemoteFile) -> Unit
 ) {
@@ -315,6 +354,7 @@ private fun TdseHome(
     var firstName by remember { mutableStateOf("") }
     var lastName by remember { mutableStateOf("") }
     var termsAccepted by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri ->
@@ -452,6 +492,32 @@ private fun TdseHome(
                                 }
                             }
                         }
+                    }
+
+                    if (authorizationState == "authorizationStateReady") {
+                        Button(onClick = { showLogoutConfirm = true },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text("Keluar dari akun dan hapus data lokal")
+                        }
+                    }
+
+                    if (showLogoutConfirm) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showLogoutConfirm = false },
+                            title = { Text("Keluar dari Telegram?") },
+                            text = { Text("TDLib akan mengakhiri sesi Telegram dan menghapus database serta file lokal aplikasi. Akun Telegram Anda tidak dihapus. Tindakan ini tidak dapat dibatalkan.") },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    showLogoutConfirm = false
+                                    onLogout()
+                                }) { Text("Keluar dan hapus data") }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = { showLogoutConfirm = false }) {
+                                    Text("Batal")
+                                }
+                            }
+                        )
                     }
 
                     Text("File perangkat", style = MaterialTheme.typography.titleMedium)
