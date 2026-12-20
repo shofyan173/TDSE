@@ -453,7 +453,7 @@ private fun TdseHome(
                             Text("Hubungkan akun Telegram", style = MaterialTheme.typography.titleMedium)
                             Text("Buat API ID dan API hash milik Anda di my.telegram.org. API hash disimpan terenkripsi.",
                                 style = MaterialTheme.typography.bodySmall)
-                            OutlinedTextField(apiId, { apiId = it.filter(Char::isDigit) },
+                            OutlinedTextField(apiId, { apiId = it.filter { digit -> digit.isDigit() } },
                                 label = { Text("Telegram API ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(apiHash, { apiHash = it },
                                 label = { Text(if (apiHashSaved) "API hash tersimpan (isi untuk mengganti)" else "Telegram API hash") },
