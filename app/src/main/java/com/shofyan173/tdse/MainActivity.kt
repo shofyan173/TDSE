@@ -177,7 +177,11 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 override fun onRemoteFiles(files: List<RemoteFile>) {
-                    runOnUiThread { remoteFiles = files }
+                    runOnUiThread {
+                        remoteFiles = (remoteFiles + files)
+                            .distinctBy { it.messageId }
+                            .sortedByDescending { it.messageId }
+                    }
                 }
                 override fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?) {
                     runOnUiThread {
