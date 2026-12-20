@@ -60,6 +60,8 @@ class TdlibEngine(
         require(apiId > 0) { "Telegram API ID tidak valid" }
         require(apiHash.isNotBlank()) { "Telegram API hash belum diisi" }
         if (!running.compareAndSet(false, true)) return
+        JsonClient.execute(JSONObject().put("@type", "setLogVerbosityLevel")
+            .put("new_verbosity_level", 0).toString())
         clientId = JsonClient.createClientId()
         send(JSONObject().put("@type", "getAuthorizationState"))
         executor.execute {
