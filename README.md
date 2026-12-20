@@ -35,6 +35,8 @@ TDSE requires a Telegram API ID and API hash created by the account owner at htt
 
 Never share Telegram OTPs, two-step passwords, API hashes, session databases, or signing keys with anyone.
 
+**Important:** the Saved Messages backend is a Telegram Cloud Chat, not an end-to-end encrypted Secret Chat. Telegram states that Cloud Chats use client-server/server-client encryption, while only Secret Chats use end-to-end encryption; Secret Chats are not part of the cloud. Do not store highly sensitive documents in this drive workflow.
+
 ## Build
 
 The GitHub Actions workflow builds a debug APK on pushes to rebuild/** and on pull requests targeting main. Debug artifacts are development-signed, not release-signed.
