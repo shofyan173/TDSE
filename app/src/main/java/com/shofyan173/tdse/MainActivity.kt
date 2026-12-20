@@ -552,6 +552,11 @@ private fun TdseHome(
                                     Text("Pesan Tersimpan", style = MaterialTheme.typography.titleMedium)
                                 }
                                 Text("File di ruang pribadi Telegram Anda.", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Catatan keamanan: Pesan Tersimpan adalah Cloud Chat Telegram, bukan Secret Chat end-to-end. Jangan unggah dokumen yang sangat sensitif.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
                                 if (remoteFiles.isEmpty()) Text("Belum ada file pada riwayat yang dimuat.")
                                 LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     items(remoteFiles) { file ->
