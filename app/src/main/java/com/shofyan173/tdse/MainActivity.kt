@@ -65,6 +65,7 @@ class MainActivity : FragmentActivity() {
     private var unlockedState by mutableStateOf(false)
     private var promptInProgress = false
     private var logoutRequested = false
+    @Volatile private var engineGeneration = 0
     private var engine: TdlibEngine? = null
     private var connectionState by mutableStateOf("Belum tersambung")
     private var authorizationState by mutableStateOf("Belum dimulai")
@@ -153,6 +154,7 @@ class MainActivity : FragmentActivity() {
             secretVault.put("telegram.api_hash", apiHash)
             getSharedPreferences("tdse_connection", MODE_PRIVATE).edit().putInt("api_id", apiId).commit()
             savedApiId = apiId.toString()
+            val generation = ++engineGeneration
             engine?.close()
             connectionState = "Menghubungkan ke Telegram…"
             authorizationState = "Menunggu status otorisasi"
@@ -161,10 +163,11 @@ class MainActivity : FragmentActivity() {
             remoteFiles = emptyList()
             engine = TdlibEngine(this, apiId, apiHash, object : TdlibEngine.Listener {
                 override fun onAuthorizationState(state: String) {
-                    runOnUiThread { authorizationState = state }
+                    runOnUiThread { if (generation == engineGeneration) authorizationState = state }
                 }
                 override fun onReady() {
                     runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
                         connectionState = "Terhubung"
                         authorizationState = "authorizationStateReady"
                         errorMessage = ""
@@ -172,12 +175,14 @@ class MainActivity : FragmentActivity() {
                 }
                 override fun onSavedMessagesReady(chatId: Long) {
                     runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
                         savedMessagesChatId = chatId
                         transferMessage = "Pesan Tersimpan siap"
                     }
                 }
                 override fun onRemoteFiles(files: List<RemoteFile>) {
                     runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
                         remoteFiles = (remoteFiles + files)
                             .distinctBy { it.messageId }
                             .sortedByDescending { it.messageId }
@@ -185,6 +190,7 @@ class MainActivity : FragmentActivity() {
                 }
                 override fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?) {
                     runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
                         val percent = if (total > 0) (downloaded * 100 / total).coerceIn(0, 100) else 0
                         transferMessage = if (localPath != null) "Unduhan selesai" else "Transfer $percent%"
                         if (localPath != null) {
@@ -196,6 +202,7 @@ class MainActivity : FragmentActivity() {
                 override fun onUploadCompleted(fileId: Int, localPath: String?) {
                     if (localPath == null) return
                     runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
                         runCatching {
                             val root = File(cacheDir, "tdse_uploads").canonicalFile
                             val uploaded = File(localPath).canonicalFile
@@ -209,6 +216,7 @@ class MainActivity : FragmentActivity() {
                 }
                 override fun onError(message: String) {
                     runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
                         errorMessage = message
                         if (logoutRequested) {
                             logoutRequested = false
@@ -218,6 +226,7 @@ class MainActivity : FragmentActivity() {
                 }
                 override fun onClosed() {
                     runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
                         if (logoutRequested) {
                             runCatching {
                                 secretVault.remove("tdlib.database_key")
