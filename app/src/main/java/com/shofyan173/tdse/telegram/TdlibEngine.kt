@@ -46,6 +46,8 @@ class TdlibEngine(
     private val vault = SecretVault(appContext)
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
+    private val parametersSent = AtomicBoolean(false)
+    private val readyHandled = AtomicBoolean(false)
     private val requestCounter = AtomicLong(0)
     @Volatile private var clientId: Int = -1
     @Volatile private var selfUserId: Long = 0
@@ -138,20 +140,16 @@ class TdlibEngine(
     }
 
     private fun handle(update: JSONObject) {
-        when (update.optString("@type")) {
-            "updateAuthorizationState" -> {
-                val state = update.optJSONObject("authorization_state") ?: return
-                val type = state.optString("@type")
-                listener.onAuthorizationState(type)
-                when (type) {
-                    "authorizationStateWaitTdlibParameters" -> configureDatabase()
-                    "authorizationStateReady" -> {
-                        listener.onReady()
-                        getMeRequestId = send(JSONObject().put("@type", "getMe"))
-                    }
-                    "authorizationStateClosed" -> listener.onClosed()
-                }
-            }
+        val updateType = update.optString("@type")
+        if (updateType == "updateAuthorizationState") {
+            update.optJSONObject("authorization_state")?.let { handleAuthorizationState(it) }
+            return
+        }
+        if (updateType.startsWith("authorizationState")) {
+            handleAuthorizationState(update)
+            return
+        }
+        when (updateType) {
             "updateFile" -> {
                 val file = update.optJSONObject("file") ?: return
                 val local = file.optJSONObject("local")
@@ -185,6 +183,23 @@ class TdlibEngine(
                 }
             }
             "error" -> listener.onError(update.optString("message", "Permintaan Telegram gagal").take(300))
+        }
+    }
+
+    private fun handleAuthorizationState(state: JSONObject) {
+        val type = state.optString("@type")
+        listener.onAuthorizationState(type)
+        when (type) {
+            "authorizationStateWaitTdlibParameters" -> {
+                if (parametersSent.compareAndSet(false, true)) configureDatabase()
+            }
+            "authorizationStateReady" -> {
+                if (readyHandled.compareAndSet(false, true)) {
+                    listener.onReady()
+                    getMeRequestId = send(JSONObject().put("@type", "getMe"))
+                }
+            }
+            "authorizationStateClosed" -> listener.onClosed()
         }
     }
 
