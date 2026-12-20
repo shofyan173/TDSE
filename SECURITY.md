@@ -1,6 +1,6 @@
 # Security policy
 
-TDSE is an unfinished application. Do not use it for a production Telegram account until Telegram authorization, encrypted database handling, app-lock enforcement, and release builds have been independently tested.
+TDSE is still a development build. Do not use it for an irreplaceable or production Telegram account until the native build succeeds, the app is validated on real devices, and authorization, database encryption, logout, file transfers, and release signing have been independently reviewed.
 
 ## Reporting
 
@@ -13,8 +13,11 @@ Do not publish account credentials, OTPs, API hashes, Telegram session databases
 - Android secure-window flag.
 - Android backup disabled; local secret preference files excluded from transfer rules.
 - Separate application ID and private app storage.
+- Official TDLib JSON-JNI bridge code with phone/code/password/email authorization paths.
+- TDLib database encryption configured with a random key stored in the Keystore-backed vault.
+- Saved Messages file listing, upload/download, export, and explicit logout cleanup.
 
-These controls do not prove the whole app is secure. The Telegram engine, its database encryption key lifecycle, file transfer, process lifecycle, dependency supply chain, and release signing still require implementation and audit.
+These controls do not prove the whole app is secure. Native build verification, real-device login and transfer tests, remaining authorization/recovery states, transfer cancellation/retry/resume, background service behavior, local file-retention review, dependency supply-chain review, and release signing remain outstanding.
 
 ## Account safety
 
