@@ -117,9 +117,15 @@ class TdlibEngine(
         val content = JSONObject()
             .put("@type", "inputMessageDocument")
             .put("document", JSONObject().put("@type", "inputFileLocal").put("path", localPath))
+            .put("thumbnail", JSONObject.NULL)
+            .put("disable_content_type_detection", false)
             .put("caption", formattedCaption)
         send(JSONObject().put("@type", "sendMessage")
             .put("chat_id", savedMessagesChatId)
+            .put("topic_id", JSONObject.NULL)
+            .put("reply_to", JSONObject.NULL)
+            .put("options", JSONObject.NULL)
+            .put("reply_markup", JSONObject.NULL)
             .put("input_message_content", content))
     }
 
