@@ -39,6 +39,7 @@ class TdlibEngine(
         fun onSavedMessagesReady(chatId: Long)
         fun onRemoteFiles(files: List<RemoteFile>)
         fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
+        fun onUploadCompleted(fileId: Int, localPath: String?)
         fun onError(message: String)
         fun onClosed()
     }
@@ -188,12 +189,16 @@ class TdlibEngine(
                     local?.optBoolean("is_uploading_completed") == true
                 val transferred = if (uploading) local?.optLong("uploaded_size") ?: 0L
                     else local?.optLong("downloaded_size") ?: 0L
+                val localPath = local?.optString("path")?.takeIf { it.isNotBlank() }
                 listener.onFileProgress(
                     file.optInt("id"),
                     transferred,
                     file.optLong("size"),
-                    local?.optString("path")?.takeIf { it.isNotBlank() && local.optBoolean("is_downloading_completed") }
+                    localPath?.takeIf { local?.optBoolean("is_downloading_completed") == true }
                 )
+                if (local?.optBoolean("is_uploading_completed") == true) {
+                    listener.onUploadCompleted(file.optInt("id"), localPath)
+                }
             }
             "messages" -> listener.onRemoteFiles(extractFiles(update.optJSONArray("messages")))
             "user" -> {
