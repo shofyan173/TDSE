@@ -71,6 +71,9 @@ class MainActivity : FragmentActivity() {
     private var savedApiId by mutableStateOf("")
     private var savedMessagesChatId by mutableStateOf(0L)
     private var remoteFiles by mutableStateOf(emptyList<RemoteFile>())
+    private var historyOldestMessageId by mutableStateOf(0L)
+    private var historyHasMore by mutableStateOf(false)
+    private var historyLoading by mutableStateOf(false)
     private var downloadedPath by mutableStateOf<String?>(null)
     private var downloadedName by mutableStateOf("Unduhan")
 
@@ -94,6 +97,8 @@ class MainActivity : FragmentActivity() {
                 apiHashSaved = runCatching { !secretVault.get("telegram.api_hash").isNullOrBlank() }.getOrDefault(false),
                 savedMessagesReady = savedMessagesChatId != 0L,
                 remoteFiles = remoteFiles,
+                historyHasMore = historyHasMore,
+                historyLoading = historyLoading,
                 downloadedPath = downloadedPath,
                 downloadedName = downloadedName,
                 onLockChanged = { enabled ->
@@ -123,6 +128,7 @@ class MainActivity : FragmentActivity() {
                 onRegister = { first, last -> runCatching { engine?.registerUser(first, last) }
                     .onFailure { errorMessage = it.message ?: "Pendaftaran gagal" } },
                 onLogout = { logoutTelegram() },
+                onLoadMore = { loadMoreHistory() },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onDownload = { file ->
                     runCatching {
@@ -158,6 +164,9 @@ class MainActivity : FragmentActivity() {
             errorMessage = ""
             savedMessagesChatId = 0L
             remoteFiles = emptyList()
+            historyOldestMessageId = 0L
+            historyHasMore = false
+            historyLoading = false
             engine = TdlibEngine(this, apiId, apiHash, object : TdlibEngine.Listener {
                 override fun onAuthorizationState(state: String) {
                     runOnUiThread { if (generation == engineGeneration) authorizationState = state }
@@ -174,6 +183,9 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         savedMessagesChatId = chatId
+                        historyOldestMessageId = 0L
+                        historyHasMore = false
+                        historyLoading = true
                         transferMessage = "Pesan Tersimpan siap"
                     }
                 }
@@ -183,6 +195,14 @@ class MainActivity : FragmentActivity() {
                         remoteFiles = (remoteFiles + files)
                             .distinctBy { it.messageId }
                             .sortedByDescending { it.messageId }
+                    }
+                }
+                override fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        if (oldestMessageId != 0L) historyOldestMessageId = oldestMessageId
+                        historyHasMore = hasMore
+                        historyLoading = false
                     }
                 }
                 override fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?) {
@@ -215,6 +235,7 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         errorMessage = message
+                        historyLoading = false
                         if (logoutRequested) {
                             logoutRequested = false
                             connectionState = "Terhubung"
@@ -235,6 +256,9 @@ class MainActivity : FragmentActivity() {
                             engine = null
                             savedMessagesChatId = 0L
                             remoteFiles = emptyList()
+                            historyOldestMessageId = 0L
+                            historyHasMore = false
+                            historyLoading = false
                             downloadedPath = null
                             connectionState = "Keluar dari akun"
                             authorizationState = "authorizationStateClosed"
@@ -263,6 +287,13 @@ class MainActivity : FragmentActivity() {
                 logoutRequested = false
                 errorMessage = it.message ?: "Logout tidak dapat dimulai."
             }
+    }
+
+    private fun loadMoreHistory() {
+        if (historyLoading || !historyHasMore || savedMessagesChatId == 0L) return
+        historyLoading = true
+        engine?.requestChatHistory(savedMessagesChatId, historyOldestMessageId)
+            ?: run { historyLoading = false }
     }
 
     private fun uploadSelectedFiles(uris: List<Uri>) {
@@ -364,6 +395,8 @@ private fun TdseHome(
     apiHashSaved: Boolean,
     savedMessagesReady: Boolean,
     remoteFiles: List<RemoteFile>,
+    historyHasMore: Boolean,
+    historyLoading: Boolean,
     downloadedPath: String?,
     downloadedName: String,
     onLockChanged: (Boolean) -> Unit,
@@ -376,6 +409,7 @@ private fun TdseHome(
     onEmailCode: (String) -> Unit,
     onRegister: (String, String) -> Unit,
     onLogout: () -> Unit,
+    onLoadMore: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onDownload: (RemoteFile) -> Unit
 ) {
@@ -524,6 +558,12 @@ private fun TdseHome(
                                                 androidx.compose.material3.Icon(Icons.Rounded.Download, contentDescription = "Unduh")
                                             }
                                         }
+                                    }
+                                }
+                                if (historyLoading) Text("Memuat riwayat…", style = MaterialTheme.typography.bodySmall)
+                                if (historyHasMore) {
+                                    Button(onClick = onLoadMore, enabled = !historyLoading, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Muat file lebih lama")
                                     }
                                 }
                             }
