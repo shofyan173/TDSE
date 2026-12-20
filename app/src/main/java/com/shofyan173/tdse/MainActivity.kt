@@ -206,7 +206,10 @@ class MainActivity : FragmentActivity() {
                 override fun onError(message: String) {
                     runOnUiThread {
                         errorMessage = message
-                        if (logoutRequested) logoutRequested = false
+                        if (logoutRequested) {
+                            logoutRequested = false
+                            connectionState = "Terhubung"
+                        }
                     }
                 }
                 override fun onClosed() {
