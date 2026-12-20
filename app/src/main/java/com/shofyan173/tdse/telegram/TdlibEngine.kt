@@ -60,6 +60,7 @@ class TdlibEngine(
     @Volatile private var getMeRequestId: Long = -1
     @Volatile private var getChatRequestId: Long = -1
     @Volatile private var historyRequestId: Long = -1
+    @Volatile private var historyRequestFromId: Long = 0
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
@@ -123,6 +124,7 @@ class TdlibEngine(
     }
 
     fun requestChatHistory(chatId: Long, fromMessageId: Long = 0, limit: Int = 100) {
+        historyRequestFromId = fromMessageId
         send(JSONObject().put("@type", "getChatHistory")
             .put("chat_id", chatId)
             .put("from_message_id", fromMessageId)
@@ -214,7 +216,7 @@ class TdlibEngine(
                 if (update.optLong("@extra", -2L) == historyRequestId) {
                     val count = messages?.length() ?: 0
                     val oldestId = if (count > 0) messages?.optJSONObject(count - 1)?.optLong("id") ?: 0L else 0L
-                    listener.onHistoryPage(oldestId, count >= 100)
+                    listener.onHistoryPage(oldestId, count > 0 && oldestId != historyRequestFromId)
                 }
             }
             "updateNewMessage" -> {
