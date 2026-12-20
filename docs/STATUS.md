@@ -12,7 +12,7 @@ Last updated: 2026-12-21
 - Biometric/device credential gate with retry and foreground relock behavior.
 - Local document picker with persisted read grants.
 - Pinned official TDLib JSON-JNI Android build pipeline for ARM64 and ARMv7.
-- Phone, code, and two-step-password login UI and engine calls.
+- Phone, code, two-step-password, email verification, and optional registration login UI and engine calls.
 - Saved Messages chat discovery and recent media metadata listing.
 - Document upload to Saved Messages, download requests, and Save As through Android's document picker.
 - Backup disabled and extraction exclusions for secret preferences.
@@ -20,7 +20,7 @@ Last updated: 2026-12-21
 ## Blocking work before usable release
 
 1. Get the TDLib native build workflow to run successfully and verify the generated JNI library loads on real Android devices.
-2. Complete authorization states including email, registration, recovery, and device-confirmation paths.
+2. Complete remaining authorization states including password recovery, QR/passkey, and device-confirmation flows.
 3. Add complete account/session lifecycle and sign-out that removes the local TDLib database only after explicit confirmation.
 4. Complete transfer queue progress, cancellation, retry/resume, background operation, and temporary upload cleanup.
 5. Add pagination and a full chat/folder browser beyond Saved Messages.
