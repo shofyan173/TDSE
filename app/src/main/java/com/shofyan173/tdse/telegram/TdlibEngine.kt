@@ -154,6 +154,11 @@ class TdlibEngine(
             .put("input_message_content", content))
     }
 
+    fun logOut() {
+        check(running.get()) { "Mesin Telegram tidak aktif" }
+        send(JSONObject().put("@type", "logOut"))
+    }
+
     fun close() {
         if (running.get()) {
             runCatching { send(JSONObject().put("@type", "close")) }
@@ -223,7 +228,11 @@ class TdlibEngine(
                     getMeRequestId = send(JSONObject().put("@type", "getMe"))
                 }
             }
-            "authorizationStateClosed" -> listener.onClosed()
+            "authorizationStateClosed" -> {
+                listener.onClosed()
+                running.set(false)
+                executor.shutdown()
+            }
         }
     }
 
