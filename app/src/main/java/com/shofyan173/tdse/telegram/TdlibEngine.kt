@@ -155,9 +155,13 @@ class TdlibEngine(
             "updateFile" -> {
                 val file = update.optJSONObject("file") ?: return
                 val local = file.optJSONObject("local")
+                val uploading = local?.optBoolean("is_uploading_active") == true ||
+                    local?.optBoolean("is_uploading_completed") == true
+                val transferred = if (uploading) local?.optLong("uploaded_size") ?: 0L
+                    else local?.optLong("downloaded_size") ?: 0L
                 listener.onFileProgress(
                     file.optInt("id"),
-                    local?.optLong("downloaded_size") ?: 0L,
+                    transferred,
                     file.optLong("size"),
                     local?.optString("path")?.takeIf { it.isNotBlank() && local.optBoolean("is_downloading_completed") }
                 )
