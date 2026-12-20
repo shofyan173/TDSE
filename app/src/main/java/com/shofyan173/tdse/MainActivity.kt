@@ -1,7 +1,7 @@
 package com.shofyan173.tdse
 
-import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import android.os.Build
 import android.os.Bundle
 import androidx.biometric.BiometricManager
@@ -126,6 +126,13 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(info)
     }
 
+    override fun onStop() {
+        if (::lockState.isInitialized && lockState.enabled) {
+            unlockedState = false
+        }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (::lockState.isInitialized && lockState.enabled && !unlockedState) {
@@ -143,9 +150,18 @@ private fun TdseHome(
     unlocked: Boolean
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
+    val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
+        uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
         selectedUris = uris
     }
     SideEffect {
