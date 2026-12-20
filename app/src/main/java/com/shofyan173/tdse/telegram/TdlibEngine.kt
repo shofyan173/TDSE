@@ -294,10 +294,10 @@ class TdlibEngine(
                 "messageDocument" -> media.optString("file_name", "Dokumen")
                 "messageVideo" -> media.optString("file_name", "Video")
                 "messageAudio" -> media.optString("file_name", "Audio")
-                "messageAnimation" -> "Animasi"
-                "messageVoiceNote" -> "Pesan suara"
-                "messageVideoNote" -> "Video note"
-                else -> "Foto"
+                "messageAnimation" -> media.optString("file_name", "Animasi.mp4")
+                "messageVoiceNote" -> "Pesan-suara.ogg"
+                "messageVideoNote" -> "Video-note.mp4"
+                else -> "Foto.jpg"
             }
             result += RemoteFile(
                 fileId = fileId,
