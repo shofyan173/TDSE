@@ -10,9 +10,9 @@ TdlibEngine currently:
 - Creates a single TDLib JSON client.
 - Initializes TDLib with an app-private database/files directory.
 - Creates a random 256-bit database encryption key and stores it in the Keystore-backed SecretVault.
-- Handles authorization-state updates and the initial phone/code/password steps.
+- Handles authorization-state updates for phone/code/password, email verification, and optional registration.
 - Exposes basic chat history and file download requests.
 
-The current UI now connects the engine to phone/code/password authorization, discovers the Saved Messages chat, lists recent media files, uploads selected local documents, downloads remote files, and exports completed downloads with Android's document picker.
+The current UI now connects the engine to phone/code/password/email authorization, optional account registration with explicit terms consent, discovers the Saved Messages chat, lists recent media files, uploads selected local documents, downloads remote files, and exports completed downloads with Android's document picker.
 
 Remaining work includes full authorization state coverage, request correlation and structured error handling, pagination and chat/folder browsing, transfer cancellation/retry/resume, background operation, temporary upload cleanup, and end-to-end device testing before release.
