@@ -314,6 +314,7 @@ class TdlibEngine(
         val databaseKey = vault.getOrCreateDatabaseKey()
         val databaseDirectory = appContext.getDir("telegram-db", Context.MODE_PRIVATE).absolutePath
         val filesDirectory = appContext.getDir("telegram-files", Context.MODE_PRIVATE).absolutePath
+        val languageCode = Locale.getDefault().language.let { if (it == "in") "id" else it }.ifBlank { "en" }
         val request = JSONObject()
             .put("@type", "setTdlibParameters")
             .put("use_test_dc", false)
@@ -326,7 +327,7 @@ class TdlibEngine(
             .put("use_secret_chats", false)
             .put("api_id", apiId)
             .put("api_hash", apiHash)
-            .put("system_language_code", Locale.getDefault().language.ifBlank { "en" })
+            .put("system_language_code", languageCode)
             .put("device_model", Build.MODEL ?: "Android")
             .put("system_version", Build.VERSION.RELEASE ?: "")
             .put("application_version", "1.0.0")
