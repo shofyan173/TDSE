@@ -17,14 +17,13 @@ Implemented foundation:
 - Pinned official TDLib JSON-JNI Android build pipeline in GitHub Actions.\n- Telegram login flow for phone number, one-time code, and two-step password.\n- Saved Messages file list, document upload, file download, and export through Android's document picker.\n- GitHub Actions debug APK build workflow.
 
 Not implemented yet:
-- Telegram authorization and session lifecycle.
-- TDLib native Android libraries and bindings.
-- Telegram chat/file browser.
-- Upload/download queue, progress, retries, and cancellation.
-- Encrypted Telegram database initialization and recovery UX.
-- Release signing and device-level security testing.
+- Full Telegram authorization coverage (email, registration, recovery, and device-confirmation paths).
+- Full chat and folder browser beyond Saved Messages.
+- Robust transfer queue with cancellation, retry, resume, and background-service handling.
+- Complete encrypted database recovery and sign-out lifecycle UX.
+- Verified CI build, device testing, and release signing.
 
-Do not use this build to access a Telegram account or store irreplaceable files. No Telegram login is available yet.
+This is still a development build. Do not store irreplaceable files until the release gate is passed.
 
 ## Build
 
