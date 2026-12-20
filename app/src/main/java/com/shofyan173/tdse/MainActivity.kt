@@ -426,21 +426,21 @@ private fun TdseHome(
                             OutlinedTextField(apiHash, { apiHash = it },
                                 label = { Text(if (apiHashSaved) "API hash tersimpan (isi untuk mengganti)" else "Telegram API hash") },
                                 visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                            Button(onClick = { onConnect(apiId, apiHash) }, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan") }
+                            Button(onClick = { onConnect(apiId, apiHash); apiHash = "" }, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan") }
                         }
                     }
 
                     when (authorizationState) {
                         "authorizationStateWaitPhoneNumber" -> AuthEntry("Nomor telepon", phone, { phone = it },
-                            "Contoh +628123456789", { onPhone(phone) }, "Kirim kode")
+                            "Contoh +628123456789", { onPhone(phone); phone = "" }, "Kirim kode")
                         "authorizationStateWaitCode" -> AuthEntry("Kode Telegram", code, { code = it },
-                            "Kode verifikasi", { onCode(code) }, "Verifikasi kode")
+                            "Kode verifikasi", { onCode(code); code = "" }, "Verifikasi kode")
                         "authorizationStateWaitPassword" -> AuthEntry("Password dua langkah", password, { password = it },
-                            "Password Telegram", { onPassword(password) }, "Verifikasi password", secret = true)
+                            "Password Telegram", { onPassword(password); password = "" }, "Verifikasi password", secret = true)
                         "authorizationStateWaitEmailAddress" -> AuthEntry("Verifikasi email", email, { email = it },
-                            "Alamat email", { onEmail(email) }, "Kirim kode email")
+                            "Alamat email", { onEmail(email); email = "" }, "Kirim kode email")
                         "authorizationStateWaitEmailCode" -> AuthEntry("Kode verifikasi email", emailCode, { emailCode = it },
-                            "Kode dari email", { onEmailCode(emailCode) }, "Verifikasi email")
+                            "Kode dari email", { onEmailCode(emailCode); emailCode = "" }, "Verifikasi email")
                         "authorizationStateWaitRegistration" -> Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Pendaftaran akun Telegram", style = MaterialTheme.typography.titleMedium)
