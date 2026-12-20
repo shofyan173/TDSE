@@ -18,4 +18,4 @@ The TDLib Android native build statically links OpenSSL 1.1.1w. It is distribute
 
 ## AndroidX
 
-AndroidX libraries are used under their respective Apache License 2.0 terms. Their license texts and notices remain with their respective upstream distributions.
+AndroidX libraries are used under Apache License 2.0. The full license text is packaged in the APK at assets/third_party/APACHE-2.0.txt.
