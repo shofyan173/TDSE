@@ -330,7 +330,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) engine?.close()
+        if (isFinishing && !logoutRequested) engine?.close()
         super.onDestroy()
     }
 
