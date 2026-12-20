@@ -141,6 +141,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun connectTelegram(apiIdText: String, apiHashText: String) {
+        if (logoutRequested) {
+            errorMessage = "Tunggu proses logout selesai sebelum menghubungkan akun lagi."
+            return
+        }
         val apiId = apiIdText.toIntOrNull()
         if (apiId == null || apiId <= 0) {
             errorMessage = "API ID harus berupa angka positif."
@@ -276,6 +280,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun logoutTelegram() {
+        if (logoutRequested) return
         if (engine == null || authorizationState != "authorizationStateReady") {
             errorMessage = "Tidak ada sesi Telegram aktif untuk dikeluarkan."
             return
@@ -290,13 +295,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun loadMoreHistory() {
-        if (historyLoading || !historyHasMore || savedMessagesChatId == 0L) return
+        if (logoutRequested || historyLoading || !historyHasMore || savedMessagesChatId == 0L) return
         historyLoading = true
         engine?.requestChatHistory(savedMessagesChatId, historyOldestMessageId)
             ?: run { historyLoading = false }
     }
 
     private fun uploadSelectedFiles(uris: List<Uri>) {
+        if (logoutRequested) return
         if (savedMessagesChatId == 0L || uris.isEmpty()) {
             errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
             return
