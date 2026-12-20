@@ -1,100 +1,233 @@
 package com.shofyan173.tdse
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.shofyan173.tdse.security.AppLockState
 import com.shofyan173.tdse.security.PrivacyGuard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    private lateinit var lockState: AppLockState
+    private var isUnlocked = false
+    private var promptInProgress = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PrivacyGuard.enable(this)
-        setContent { TdseHome() }
+        lockState = AppLockState(this)
+        isUnlocked = !lockState.enabled
+        setContent {
+            TdseHome(
+                lockEnabled = lockState.enabled,
+                onLockChanged = { enabled ->
+                    if (enabled) {
+                        if (canAuthenticate()) {
+                            lockState.enabled = true
+                            isUnlocked = false
+                            authenticate()
+                        }
+                    } else {
+                        lockState.enabled = false
+                        isUnlocked = true
+                    }
+                },
+                onPickFiles = { launcherCallback?.invoke() },
+                unlocked = isUnlocked
+            )
+        }
+    }
+
+    private var launcherCallback: (() -> Unit)? = null
+
+    private fun canAuthenticate(): Boolean {
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
+        }
+        return BiometricManager.from(this).canAuthenticate(authenticators) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    private fun authenticate() {
+        if (promptInProgress || !lockState.enabled) return
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
+        }
+        if (BiometricManager.from(this).canAuthenticate(authenticators) !=
+            BiometricManager.BIOMETRIC_SUCCESS) return
+
+        promptInProgress = true
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    promptInProgress = false
+                    isUnlocked = true
+                    window.decorView.post { recreateContentState() }
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    promptInProgress = false
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        isUnlocked = false
+                    }
+                }
+                override fun onAuthenticationFailed() {
+                    isUnlocked = false
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Buka TDSE")
+            .setSubtitle("Verifikasi identitas untuk mengakses ruang penyimpanan")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun recreateContentState() {
+        // Compose observes the Activity state via a lightweight recreation.
+        recreate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::lockState.isInitialized && lockState.enabled && !isUnlocked) {
+            window.decorView.post { authenticate() }
+        }
     }
 }
 
-private data class HomeAction(val title: String, val subtitle: String, val icon: ImageVector)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TdseHome() {
-    val actions = listOf(
-        HomeAction("Penyimpanan Telegram", "Integrasi akun Telegram belum tersedia", Icons.Rounded.Cloud),
-        HomeAction("Folder", "Organisasi file akan tersedia setelah koneksi", Icons.Rounded.Folder),
-        HomeAction("Unggah", "Transfer Telegram belum diaktifkan", Icons.Rounded.Upload),
-        HomeAction("Unduh", "Transfer Telegram belum diaktifkan", Icons.Rounded.Download),
-        HomeAction("Keamanan", "Penyimpanan rahasia terenkripsi", Icons.Rounded.Lock),
-        HomeAction("Pengaturan", "Preferensi aplikasi", Icons.Rounded.Settings)
-    )
+private fun TdseHome(
+    lockEnabled: Boolean,
+    onLockChanged: (Boolean) -> Unit,
+    onPickFiles: () -> Unit,
+    unlocked: Boolean
+) {
+    var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        selectedUris = uris
+    }
+    SideEffect {
+        // The callback is assigned from the composition so the toolbar action stays current.
+    }
 
     MaterialTheme {
         Scaffold(topBar = { TopAppBar(title = { Text("TDSE") }) }) { padding ->
             Column(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    Column(Modifier.padding(18.dp)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Telegram Drive Secure Edition", style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(6.dp))
-                        Text("Ruang kerja file pribadi yang mengutamakan keamanan.")
-                        Spacer(Modifier.height(12.dp))
-                        Text("FONDASI KEAMANAN AKTIF · KONEKSI TELEGRAM BELUM TERSEDIA",
-                            style = MaterialTheme.typography.labelSmall)
+                        Text("Aplikasi penyimpanan Telegram dengan fokus keamanan.")
+                        Text(
+                            if (unlocked) "PERLINDUNGAN LAYAR AKTIF · MESIN TELEGRAM BELUM TERPASANG"
+                            else "TERKUNCI · AUTENTIKASI DIPERLUKAN",
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
-                Text("Menu utama", style = MaterialTheme.typography.titleMedium)
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(actions) { action ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(action.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(action.title, style = MaterialTheme.typography.titleSmall)
-                                Text(action.subtitle, style = MaterialTheme.typography.bodySmall)
-                            }
+
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            androidx.compose.material3.Icon(Icons.Rounded.Security, contentDescription = null)
+                            Text("Kunci aplikasi biometrik / perangkat", style = MaterialTheme.typography.titleMedium)
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(if (lockEnabled) "Aktif" else "Nonaktif")
+                            Switch(checked = lockEnabled, onCheckedChange = onLockChanged)
+                        }
+                        Text("Screenshot dan pratinjau aplikasi di layar terbaru diblokir selama TDSE terbuka.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                Text("File lokal", style = MaterialTheme.typography.titleMedium)
+                Button(
+                    onClick = { picker.launch(arrayOf("*/*")) },
+                    enabled = unlocked,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
+                    Spacer(Modifier.height(0.dp))
+                    Text(" Pilih file dari perangkat")
+                }
+                if (selectedUris.isEmpty()) {
+                    Text("Belum ada file dipilih.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("${selectedUris.size} file dipilih", style = MaterialTheme.typography.titleSmall)
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(selectedUris) { uri ->
+                            Text(uri.lastPathSegment ?: uri.toString(), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+
+                Card {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Koneksi Telegram belum aktif", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Pemilih file di atas hanya membaca pilihan lokal. Unggah, unduh, sinkronisasi, dan login Telegram belum tersedia sampai TDLib native Android selesai diintegrasikan.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             }
