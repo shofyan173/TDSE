@@ -329,6 +329,11 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(builder.build())
     }
 
+    override fun onDestroy() {
+        if (isFinishing) engine?.close()
+        super.onDestroy()
+    }
+
     override fun onStop() {
         if (::lockState.isInitialized && lockState.enabled) unlockedState = false
         super.onStop()
