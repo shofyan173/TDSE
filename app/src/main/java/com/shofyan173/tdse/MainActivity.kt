@@ -118,12 +118,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
         )
-        val info = BiometricPrompt.PromptInfo.Builder()
+        val promptBuilder = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Buka TDSE")
             .setSubtitle("Verifikasi identitas untuk mengakses ruang penyimpanan")
             .setAllowedAuthenticators(authenticators)
-            .build()
-        prompt.authenticate(info)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            promptBuilder.setNegativeButtonText("Batal")
+        }
+        prompt.authenticate(promptBuilder.build())
     }
 
     override fun onStop() {
