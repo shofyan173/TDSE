@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Base64
 import org.drinkless.tdlib.JsonClient
+import org.json.JSONArray
 import org.json.JSONObject
 import com.shofyan173.tdse.security.SecretVault
 import java.security.SecureRandom
@@ -11,12 +12,19 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+data class RemoteFile(
+    val fileId: Int,
+    val messageId: Long,
+    val fileName: String,
+    val sizeBytes: Long,
+    val mediaType: String
+)
 
 /**
- * Minimal single-account TDLib JSON-JNI bridge.
- *
- * JsonClient.java and libtdjsonjava.so are generated from the pinned official
- * TDLib source during the Android CI build. This class never logs request data.
+ * Single-account TDLib JSON-JNI bridge. The native library and Java binding are
+ * generated from the pinned official TDLib source during CI.
  */
 class TdlibEngine(
     context: Context,
@@ -27,6 +35,9 @@ class TdlibEngine(
     interface Listener {
         fun onAuthorizationState(state: String)
         fun onReady()
+        fun onSavedMessagesReady(chatId: Long)
+        fun onRemoteFiles(files: List<RemoteFile>)
+        fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
         fun onError(message: String)
         fun onClosed()
     }
@@ -35,14 +46,17 @@ class TdlibEngine(
     private val vault = SecretVault(appContext)
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
-    private val requestCounter = java.util.concurrent.atomic.AtomicLong(0)
+    private val requestCounter = AtomicLong(0)
     @Volatile private var clientId: Int = -1
+    @Volatile private var selfUserId: Long = 0
+    @Volatile private var savedMessagesChatId: Long = 0
+    @Volatile private var getMeRequestId: Long = -1
+    @Volatile private var getChatRequestId: Long = -1
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
         require(apiHash.isNotBlank()) { "Telegram API hash belum diisi" }
         if (!running.compareAndSet(false, true)) return
-
         clientId = JsonClient.createClientId()
         send(JSONObject().put("@type", "getAuthorizationState"))
         executor.execute {
@@ -76,13 +90,7 @@ class TdlibEngine(
         send(JSONObject().put("@type", "checkAuthenticationPassword").put("password", password))
     }
 
-    fun requestChats(limit: Int = 50) {
-        send(JSONObject().put("@type", "loadChats")
-            .put("chat_list", JSONObject().put("@type", "chatListMain"))
-            .put("limit", limit.coerceIn(1, 100)))
-    }
-
-    fun requestChatHistory(chatId: Long, fromMessageId: Long = 0, limit: Int = 50) {
+    fun requestChatHistory(chatId: Long, fromMessageId: Long = 0, limit: Int = 100) {
         send(JSONObject().put("@type", "getChatHistory")
             .put("chat_id", chatId)
             .put("from_message_id", fromMessageId)
@@ -100,9 +108,24 @@ class TdlibEngine(
             .put("synchronous", false))
     }
 
+    fun uploadDocument(localPath: String, caption: String = "") {
+        require(savedMessagesChatId != 0L) { "Pesan Tersimpan belum siap" }
+        val formattedCaption = JSONObject()
+            .put("@type", "formattedText")
+            .put("text", caption)
+            .put("entities", JSONArray())
+        val content = JSONObject()
+            .put("@type", "inputMessageDocument")
+            .put("document", JSONObject().put("@type", "inputFileLocal").put("path", localPath))
+            .put("caption", formattedCaption)
+        send(JSONObject().put("@type", "sendMessage")
+            .put("chat_id", savedMessagesChatId)
+            .put("input_message_content", content))
+    }
+
     fun close() {
         if (running.get()) {
-            send(JSONObject().put("@type", "close"))
+            runCatching { send(JSONObject().put("@type", "close")) }
             running.set(false)
         }
         executor.shutdown()
@@ -116,15 +139,95 @@ class TdlibEngine(
                 listener.onAuthorizationState(type)
                 when (type) {
                     "authorizationStateWaitTdlibParameters" -> configureDatabase()
-                    "authorizationStateReady" -> listener.onReady()
+                    "authorizationStateReady" -> {
+                        listener.onReady()
+                        getMeRequestId = send(JSONObject().put("@type", "getMe"))
+                    }
                     "authorizationStateClosed" -> listener.onClosed()
                 }
             }
-            "error" -> {
-                val message = update.optString("message", "Permintaan Telegram gagal")
-                listener.onError(message.take(300))
+            "updateFile" -> {
+                val file = update.optJSONObject("file") ?: return
+                val local = file.optJSONObject("local")
+                listener.onFileProgress(
+                    file.optInt("id"),
+                    local?.optLong("downloaded_size") ?: 0L,
+                    file.optLong("size"),
+                    local?.optString("path")?.takeIf { it.isNotBlank() && local.optBoolean("is_downloading_completed") }
+                )
             }
+            "messages" -> listener.onRemoteFiles(extractFiles(update.optJSONArray("messages")))
+            "user" -> {
+                if (update.optLong("@extra", -2L) == getMeRequestId) {
+                    selfUserId = update.optLong("id")
+                    if (selfUserId != 0L) {
+                        getChatRequestId = send(JSONObject().put("@type", "getChat").put("chat_id", selfUserId))
+                    }
+                }
+            }
+            "chat" -> {
+                if (update.optLong("@extra", -2L) == getChatRequestId) {
+                    savedMessagesChatId = update.optLong("id")
+                    if (savedMessagesChatId != 0L) {
+                        listener.onSavedMessagesReady(savedMessagesChatId)
+                        requestChatHistory(savedMessagesChatId)
+                    }
+                }
+            }
+            "error" -> listener.onError(update.optString("message", "Permintaan Telegram gagal").take(300))
         }
+    }
+
+    private fun extractFiles(messages: JSONArray?): List<RemoteFile> {
+        if (messages == null) return emptyList()
+        val result = ArrayList<RemoteFile>()
+        for (i in 0 until messages.length()) {
+            val message = messages.optJSONObject(i) ?: continue
+            val content = message.optJSONObject("content") ?: continue
+            val contentType = content.optString("@type")
+            val media = when (contentType) {
+                "messageDocument" -> content.optJSONObject("document")
+                "messageVideo" -> content.optJSONObject("video")
+                "messageAudio" -> content.optJSONObject("audio")
+                "messageAnimation" -> content.optJSONObject("animation")
+                "messageVoiceNote" -> content.optJSONObject("voice_note")
+                "messageVideoNote" -> content.optJSONObject("video_note")
+                "messagePhoto" -> {
+                    val sizes = content.optJSONObject("photo")?.optJSONArray("sizes")
+                    sizes?.optJSONObject((sizes.length() - 1).coerceAtLeast(0))
+                }
+                else -> null
+            } ?: continue
+            val file = if (contentType == "messagePhoto") media.optJSONObject("photo")?.optJSONObject("id")
+                else media.optJSONObject("file")
+            val fileObject = if (contentType == "messagePhoto") media.optJSONObject("photo") else media.optJSONObject("file")
+            val fileId = fileObject?.optInt("id") ?: media.optJSONObject("file")?.optInt("id") ?: 0
+            if (fileId <= 0) continue
+            val name = when (contentType) {
+                "messageDocument" -> media.optString("file_name", "Dokumen")
+                "messageVideo" -> media.optString("file_name", "Video")
+                "messageAudio" -> media.optString("file_name", "Audio")
+                "messageAnimation" -> "Animasi"
+                "messageVoiceNote" -> "Pesan suara"
+                "messageVideoNote" -> "Video note"
+                else -> "Foto"
+            }
+            val fileInfo = media.optJSONObject("document")?.optJSONObject("file")
+                ?: media.optJSONObject("video")?.optJSONObject("file")
+                ?: media.optJSONObject("audio")?.optJSONObject("file")
+                ?: media.optJSONObject("animation")?.optJSONObject("file")
+                ?: media.optJSONObject("voice")?.optJSONObject("file")
+                ?: media.optJSONObject("video")?.optJSONObject("file")
+                ?: media.optJSONObject("file")
+            result += RemoteFile(
+                fileId = fileId,
+                messageId = message.optLong("id"),
+                fileName = name,
+                sizeBytes = fileInfo?.optLong("size") ?: 0L,
+                mediaType = contentType
+            )
+        }
+        return result
     }
 
     private fun configureDatabase() {
@@ -150,14 +253,15 @@ class TdlibEngine(
         send(request)
     }
 
-    private fun send(request: JSONObject) {
+    private fun send(request: JSONObject): Long {
         check(clientId >= 0) { "Mesin Telegram belum dimulai" }
-        request.put("@extra", requestCounter.incrementAndGet())
+        val id = requestCounter.incrementAndGet()
+        request.put("@extra", id)
         JsonClient.send(clientId, request.toString())
+        return id
     }
 }
 
-/** Stores TDLib's random database key only inside the Android Keystore-backed vault. */
 private fun SecretVault.getOrCreateDatabaseKey(): String {
     get("tdlib.database_key")?.let { return it }
     val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
