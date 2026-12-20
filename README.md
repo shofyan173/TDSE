@@ -15,12 +15,12 @@ Implemented foundation:
 - Local Android document picker.
 - Backup disabled for the app and explicit exclusion rules for local secret preferences.
 - Pinned official TDLib JSON-JNI Android build pipeline in GitHub Actions.
-- Telegram login flow for phone number, one-time code, and two-step password.
+- Telegram login flow for phone number, one-time code, two-step password, email verification, and optional account registration with explicit terms consent.
 - Saved Messages file list, document upload, file download, and export through Android's document picker.
 - GitHub Actions debug APK build workflow.
 
 Not implemented yet:
-- Full Telegram authorization coverage (email, registration, recovery, and device-confirmation paths).
+- Remaining Telegram authorization edge cases such as password recovery, QR/passkey flows, and recovery states.
 - Full chat and folder browser beyond Saved Messages.
 - Robust transfer queue with cancellation, retry, resume, and background-service handling.
 - Complete encrypted database recovery and sign-out lifecycle UX.
