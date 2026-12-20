@@ -61,7 +61,7 @@ jobs:
         working-directory: third_party/tdlib/example/android
         run: |
           # TDSE ships ARM phones only; skip unused x86 OpenSSL builds.
-          sed -i 's/ x86 x86_64//g' build-openssl.sh
+          sed -i 's/ x86_64 x86//g' build-openssl.sh
           ./build-openssl.sh "$ANDROID_HOME" "23.2.8568313" third-party/openssl
           ./build-tdlib.sh "$ANDROID_HOME" "23.2.8568313" third-party/openssl c++_static JSONJava 24 "arm64-v8a armeabi-v7a"
 
