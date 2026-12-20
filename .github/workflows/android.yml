@@ -68,6 +68,7 @@ jobs:
           cp -R third_party/tdlib/example/android/tdlib/libs/. app/src/main/jniLibs/
           mkdir -p app/src/main/assets/third_party
           cp third_party/tdlib/LICENSE_1_0.txt app/src/main/assets/third_party/TDLIB_LICENSE.txt
+          cp licenses/OPENSSL_LICENSE.txt app/src/main/assets/third_party/OPENSSL_LICENSE.txt
           printf '%s\n' "ba53e6aefe05047ca11c476bfad519c5d580e7d5" > app/src/main/assets/third_party/TDLIB_COMMIT
 
       - name: Set up Gradle
