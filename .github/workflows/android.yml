@@ -74,6 +74,13 @@ jobs:
           curl -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/third_party/APACHE-2.0.txt
           printf '%s\n' "ba53e6aefe05047ca11c476bfad519c5d580e7d5" > app/src/main/assets/third_party/TDLIB_COMMIT
 
+      - name: Verify TDLib Android artifacts
+        run: |
+          test -s app/src/main/java/org/drinkless/tdlib/JsonClient.java
+          test -s app/src/main/jniLibs/arm64-v8a/libtdjsonjava.so
+          test -s app/src/main/jniLibs/armeabi-v7a/libtdjsonjava.so
+          find app/src/main/jniLibs -type f -name 'libtdjsonjava.so' -exec ls -lh {} \;
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
