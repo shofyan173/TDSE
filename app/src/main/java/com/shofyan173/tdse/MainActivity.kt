@@ -166,6 +166,17 @@ private fun TdseHome(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (!unlocked) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            androidx.compose.material3.Icon(Icons.Rounded.Lock, contentDescription = null)
+                            Text("TDSE terkunci", style = MaterialTheme.typography.titleLarge)
+                            Text("Autentikasi biometrik atau kredensial perangkat diperlukan sebelum data ditampilkan.")
+                            Text("Jika dialog tertutup, buka ulang aplikasi untuk mencoba lagi.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                } else {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
@@ -229,6 +240,7 @@ private fun TdseHome(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                }
                 }
             }
         }
