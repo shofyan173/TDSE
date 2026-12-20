@@ -204,6 +204,17 @@ class TdlibEngine(
                 }
             }
             "messages" -> listener.onRemoteFiles(extractFiles(update.optJSONArray("messages")))
+            "updateNewMessage" -> {
+                val message = update.optJSONObject("message")
+                if (message?.optLong("chat_id") == savedMessagesChatId && savedMessagesChatId != 0L) {
+                    listener.onRemoteFiles(extractFiles(JSONArray().put(message)))
+                }
+            }
+            "message" -> {
+                if (update.optLong("chat_id") == savedMessagesChatId && savedMessagesChatId != 0L) {
+                    listener.onRemoteFiles(extractFiles(JSONArray().put(update)))
+                }
+            }
             "user" -> {
                 if (update.optLong("@extra", -2L) == getMeRequestId) {
                     selfUserId = update.optLong("id")
