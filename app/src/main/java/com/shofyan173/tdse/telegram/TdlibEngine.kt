@@ -11,6 +11,7 @@ import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -159,6 +160,7 @@ class TdlibEngine(
             running.set(false)
         }
         executor.shutdown()
+        runCatching { executor.awaitTermination(2, TimeUnit.SECONDS) }
     }
 
     private fun handle(update: JSONObject) {
