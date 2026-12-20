@@ -2,11 +2,11 @@
 
 ## Trust boundaries
 
-- Telegram network/API: handled by TDLib once integrated.
-- Local Telegram database: must be encrypted by TDLib with a random key supplied by TDSE.
+- Telegram network/API: handled by the official TDLib JSON-JNI client integration; the native build and device behavior still require verification.
+- Local Telegram database: configured for TDLib encryption with a random 256-bit key held in the Keystore-backed vault.
 - TDSE small secrets: encrypted with AES-256-GCM using a non-exportable Android Keystore key.
 - UI surfaces: protected with Android FLAG_SECURE; app lock uses AndroidX BiometricPrompt.
-- User-selected local files: accessed through Android's Storage Access Framework grants.
+- User-selected local files: accessed through Android's Storage Access Framework grants; upload staging and downloaded cache remain inside app-private storage until cleanup/export.
 
 ## Required invariants
 
@@ -20,4 +20,4 @@
 
 ## Known limitations
 
-The Telegram engine and its local database encryption flow are not implemented yet. The current repository is a foundation only, not a hardened Telegram client.
+The TDLib bridge, phone/code/password/email/registration flows, Saved Messages file listing, upload/download, export, and explicit logout are implemented in source but have not yet passed a successful end-to-end CI build and real-device validation. Password recovery, QR/passkey authorization, full chat/folder browsing, transfer retry/resume/cancellation, and background transfer service are still incomplete. Downloaded cache files are app-private and rely on Android device file-based encryption; they are not separately encrypted by TDSE. The app lock is a UI gate and does not make a rooted or compromised device safe. This project is not yet a hardened or release-ready Telegram client.
