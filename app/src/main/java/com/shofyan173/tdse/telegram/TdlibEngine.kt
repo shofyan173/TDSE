@@ -39,6 +39,7 @@ class TdlibEngine(
         fun onReady()
         fun onSavedMessagesReady(chatId: Long)
         fun onRemoteFiles(files: List<RemoteFile>)
+        fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean)
         fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
         fun onUploadCompleted(fileId: Int, localPath: String?)
         fun onError(message: String)
@@ -58,6 +59,7 @@ class TdlibEngine(
     @Volatile private var savedMessagesChatId: Long = 0
     @Volatile private var getMeRequestId: Long = -1
     @Volatile private var getChatRequestId: Long = -1
+    @Volatile private var historyRequestId: Long = -1
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
@@ -206,7 +208,15 @@ class TdlibEngine(
                     listener.onUploadCompleted(file.optInt("id"), localPath)
                 }
             }
-            "messages" -> listener.onRemoteFiles(extractFiles(update.optJSONArray("messages")))
+            "messages" -> {
+                val messages = update.optJSONArray("messages")
+                listener.onRemoteFiles(extractFiles(messages))
+                if (update.optLong("@extra", -2L) == historyRequestId) {
+                    val count = messages?.length() ?: 0
+                    val oldestId = if (count > 0) messages?.optJSONObject(count - 1)?.optLong("id") ?: 0L else 0L
+                    listener.onHistoryPage(oldestId, count >= 100)
+                }
+            }
             "updateNewMessage" -> {
                 val message = update.optJSONObject("message")
                 if (message?.optLong("chat_id") == savedMessagesChatId && savedMessagesChatId != 0L) {
@@ -340,6 +350,7 @@ class TdlibEngine(
     private fun send(request: JSONObject): Long {
         check(clientId >= 0) { "Mesin Telegram belum dimulai" }
         val id = requestCounter.incrementAndGet()
+        if (request.optString("@type") == "getChatHistory") historyRequestId = id
         request.put("@extra", id)
         JsonClient.send(clientId, request.toString())
         return id
