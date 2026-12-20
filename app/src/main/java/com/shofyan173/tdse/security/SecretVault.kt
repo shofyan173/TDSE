@@ -26,6 +26,7 @@ class SecretVault(context: Context) {
         require(value.length <= MAX_SECRET_CHARS) { "Secret is too large" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
         val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val encoded = Base64.encodeToString(encrypted, Base64.NO_WRAP)
         val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
@@ -44,6 +45,7 @@ class SecretVault(context: Context) {
             getOrCreateKey(),
             GCMParameterSpec(TAG_LENGTH_BITS, Base64.decode(iv, Base64.NO_WRAP))
         )
+        cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
         return String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)), Charsets.UTF_8)
     }
 
