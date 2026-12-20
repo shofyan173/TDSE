@@ -189,6 +189,20 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
+                override fun onUploadCompleted(fileId: Int, localPath: String?) {
+                    if (localPath == null) return
+                    runOnUiThread {
+                        runCatching {
+                            val root = File(cacheDir, "tdse_uploads").canonicalFile
+                            val uploaded = File(localPath).canonicalFile
+                            if (uploaded.path.startsWith(root.path + File.separator)) {
+                                uploaded.delete()
+                                uploaded.parentFile?.delete()
+                            }
+                            transferMessage = "Unggah selesai"
+                        }
+                    }
+                }
                 override fun onError(message: String) {
                     runOnUiThread {
                         errorMessage = message
