@@ -39,4 +39,4 @@ Read SECURITY.md and docs/SECURITY_MODEL.md. Never send OTPs, Telegram passwords
 
 ## License
 
-The planned Telegram engine is TDLib, licensed under the Boost Software License. Any code reused from Telegram Drive must retain its original GPL-3.0-only obligations and notices. See LICENSE-AND-NOTICES.md before adding upstream code.
+The planned Telegram engine is TDLib, licensed under the Boost Software License. Any code reused from Telegram Drive must retain its original GPL-3.0-only obligations and notices. See THIRD_PARTY_NOTICES.md before adding upstream code.
