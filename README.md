@@ -14,7 +14,7 @@ Implemented foundation:
 - Optional biometric / device-credential app gate.
 - Local Android document picker.
 - Backup disabled for the app and explicit exclusion rules for local secret preferences.
-- GitHub Actions debug APK build workflow.
+- Pinned official TDLib JSON-JNI Android build pipeline in GitHub Actions.\n- Telegram login flow for phone number, one-time code, and two-step password.\n- Saved Messages file list, document upload, file download, and export through Android's document picker.\n- GitHub Actions debug APK build workflow.
 
 Not implemented yet:
 - Telegram authorization and session lifecycle.
