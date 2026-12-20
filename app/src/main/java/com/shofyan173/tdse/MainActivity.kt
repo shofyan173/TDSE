@@ -46,14 +46,14 @@ import androidx.compose.ui.unit.dp
 
 class MainActivity : FragmentActivity() {
     private lateinit var lockState: AppLockState
-    private var isUnlocked = false
+    private var unlockedState by mutableStateOf(false)
     private var promptInProgress = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PrivacyGuard.enable(this)
         lockState = AppLockState(this)
-        isUnlocked = !lockState.enabled
+        unlockedState = !lockState.enabled
         setContent {
             TdseHome(
                 lockEnabled = lockState.enabled,
@@ -61,21 +61,19 @@ class MainActivity : FragmentActivity() {
                     if (enabled) {
                         if (canAuthenticate()) {
                             lockState.enabled = true
-                            isUnlocked = false
+                            unlockedState = false
                             authenticate()
                         }
                     } else {
                         lockState.enabled = false
-                        isUnlocked = true
+                        unlockedState = true
                     }
                 },
-                onPickFiles = { launcherCallback?.invoke() },
-                unlocked = isUnlocked
+                onUnlock = { authenticate() },
+                unlocked = unlockedState
             )
         }
     }
-
-    private var launcherCallback: (() -> Unit)? = null
 
     private fun canAuthenticate(): Boolean {
         val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -106,18 +104,17 @@ class MainActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     promptInProgress = false
-                    isUnlocked = true
-                    window.decorView.post { recreateContentState() }
+                    unlockedState = true
                 }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     promptInProgress = false
                     if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
                         errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
-                        isUnlocked = false
+                        unlockedState = false
                     }
                 }
                 override fun onAuthenticationFailed() {
-                    isUnlocked = false
+                    unlockedState = false
                 }
             }
         )
@@ -129,14 +126,9 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(info)
     }
 
-    private fun recreateContentState() {
-        // Compose observes the Activity state via a lightweight recreation.
-        recreate()
-    }
-
     override fun onResume() {
         super.onResume()
-        if (::lockState.isInitialized && lockState.enabled && !isUnlocked) {
+        if (::lockState.isInitialized && lockState.enabled && !unlockedState) {
             window.decorView.post { authenticate() }
         }
     }
@@ -147,7 +139,7 @@ class MainActivity : FragmentActivity() {
 private fun TdseHome(
     lockEnabled: Boolean,
     onLockChanged: (Boolean) -> Unit,
-    onPickFiles: () -> Unit,
+    onUnlock: () -> Unit,
     unlocked: Boolean
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
@@ -172,8 +164,9 @@ private fun TdseHome(
                             androidx.compose.material3.Icon(Icons.Rounded.Lock, contentDescription = null)
                             Text("TDSE terkunci", style = MaterialTheme.typography.titleLarge)
                             Text("Autentikasi biometrik atau kredensial perangkat diperlukan sebelum data ditampilkan.")
-                            Text("Jika dialog tertutup, buka ulang aplikasi untuk mencoba lagi.",
+                            Text("Gunakan tombol di bawah untuk mencoba autentikasi kembali.",
                                 style = MaterialTheme.typography.bodySmall)
+                            Button(onClick = onUnlock) { Text("Coba buka lagi") }
                         }
                     }
                 } else {
