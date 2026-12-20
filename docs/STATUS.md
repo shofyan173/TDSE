@@ -15,6 +15,7 @@ Last updated: 2026-12-21
 - Phone, code, two-step-password, email verification, and optional registration login UI and engine calls.
 - Saved Messages chat discovery and recent media metadata listing.
 - Document upload to Saved Messages, download requests, and Save As through Android's document picker.
+- Explicit logout confirmation; after TDLib reports the session closed, local Telegram directories, temporary uploads, and database key are removed.
 - Backup disabled and extraction exclusions for secret preferences.
 
 ## Blocking work before usable release
