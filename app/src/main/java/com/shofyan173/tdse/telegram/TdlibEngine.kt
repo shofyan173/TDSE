@@ -198,10 +198,11 @@ class TdlibEngine(
                 }
                 else -> null
             } ?: continue
-            val file = if (contentType == "messagePhoto") media.optJSONObject("photo")?.optJSONObject("id")
-                else media.optJSONObject("file")
-            val fileObject = if (contentType == "messagePhoto") media.optJSONObject("photo") else media.optJSONObject("file")
-            val fileId = fileObject?.optInt("id") ?: media.optJSONObject("file")?.optInt("id") ?: 0
+            val fileObject = media.optJSONObject("file")
+                ?: media.optJSONObject("photo")
+                ?: media.optJSONObject("video")
+                ?: media.optJSONObject("voice")
+            val fileId = fileObject?.optInt("id") ?: 0
             if (fileId <= 0) continue
             val name = when (contentType) {
                 "messageDocument" -> media.optString("file_name", "Dokumen")
@@ -212,18 +213,11 @@ class TdlibEngine(
                 "messageVideoNote" -> "Video note"
                 else -> "Foto"
             }
-            val fileInfo = media.optJSONObject("document")?.optJSONObject("file")
-                ?: media.optJSONObject("video")?.optJSONObject("file")
-                ?: media.optJSONObject("audio")?.optJSONObject("file")
-                ?: media.optJSONObject("animation")?.optJSONObject("file")
-                ?: media.optJSONObject("voice")?.optJSONObject("file")
-                ?: media.optJSONObject("video")?.optJSONObject("file")
-                ?: media.optJSONObject("file")
             result += RemoteFile(
                 fileId = fileId,
                 messageId = message.optLong("id"),
                 fileName = name,
-                sizeBytes = fileInfo?.optLong("size") ?: 0L,
+                sizeBytes = fileObject?.optLong("size") ?: 0L,
                 mediaType = contentType
             )
         }
