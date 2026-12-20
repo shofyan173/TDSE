@@ -198,8 +198,12 @@ class MainActivity : FragmentActivity() {
                 override fun onClosed() {
                     runOnUiThread {
                         if (logoutRequested) {
-                            runCatching { secretVault.remove("tdlib.database_key") }
-                                .onFailure { errorMessage = "Sesi ditutup, tetapi kunci lokal gagal dihapus." }
+                            runCatching {
+                                secretVault.remove("tdlib.database_key")
+                                getDir("telegram-db", MODE_PRIVATE).deleteRecursively()
+                                getDir("telegram-files", MODE_PRIVATE).deleteRecursively()
+                                File(cacheDir, "tdse_uploads").deleteRecursively()
+                            }.onFailure { errorMessage = "Sesi ditutup, tetapi sebagian data lokal gagal dihapus." }
                             logoutRequested = false
                             engine = null
                             savedMessagesChatId = 0L
