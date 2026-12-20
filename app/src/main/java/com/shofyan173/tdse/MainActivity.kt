@@ -145,8 +145,8 @@ class MainActivity : FragmentActivity() {
         val apiHash = apiHashText.trim().ifBlank {
             runCatching { secretVault.get("telegram.api_hash").orEmpty() }.getOrDefault("")
         }
-        if (apiHash.isBlank()) {
-            errorMessage = "Masukkan API hash dari my.telegram.org."
+        if (!apiHash.matches(Regex("^[0-9a-fA-F]{32}$"))) {
+            errorMessage = "API hash harus berupa 32 karakter heksadesimal dari my.telegram.org."
             return
         }
         runCatching {
