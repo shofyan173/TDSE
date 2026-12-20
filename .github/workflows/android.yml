@@ -49,7 +49,7 @@ jobs:
           set +o pipefail
           yes | sdkmanager --licenses >/dev/null
           set -o pipefail
-          sdkmanager "ndk;23.2.8568313" "cmake;3.22.1" "build-tools;34.0.0" "build-tools;35.0.0" "platforms;android-34" "platforms;android-35"
+          sdkmanager "ndk;28.0.13004108" "cmake;3.22.1" "build-tools;34.0.0" "build-tools;35.0.0" "platforms;android-34" "platforms;android-35"
 
       - name: Fetch pinned official TDLib source
         run: |
@@ -64,8 +64,8 @@ jobs:
           sed -i 's/ x86_64 x86//g' build-openssl.sh
           # Use both runner cores for the TDLib host and Android native builds.
           sed -i 's/cmake --build \./cmake --build . --parallel 2/g' build-tdlib.sh
-          ./build-openssl.sh "$ANDROID_HOME" "23.2.8568313" third-party/openssl
-          ./build-tdlib.sh "$ANDROID_HOME" "23.2.8568313" third-party/openssl c++_static JSONJava 24 "arm64-v8a armeabi-v7a"
+          ./build-openssl.sh "$ANDROID_HOME" "28.0.13004108" third-party/openssl
+          ./build-tdlib.sh "$ANDROID_HOME" "28.0.13004108" third-party/openssl c++_static JSONJava 24 "arm64-v8a armeabi-v7a"
 
       - name: Package TDLib Java binding and native libraries
         run: |
@@ -74,7 +74,7 @@ jobs:
           cp -R third_party/tdlib/example/android/tdlib/libs/. app/src/main/jniLibs/
           mkdir -p app/src/main/assets/third_party
           cp third_party/tdlib/LICENSE_1_0.txt app/src/main/assets/third_party/TDLIB_LICENSE.txt
-          curl -fsSL https://raw.githubusercontent.com/openssl/openssl/OpenSSL_1_1_1w/LICENSE -o app/src/main/assets/third_party/OPENSSL_LICENSE.txt
+          curl -fsSL https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.10/LICENSE.txt -o app/src/main/assets/third_party/OPENSSL_LICENSE.txt
           curl -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/third_party/APACHE-2.0.txt
           printf '%s\n' "ba53e6aefe05047ca11c476bfad519c5d580e7d5" > app/src/main/assets/third_party/TDLIB_COMMIT
 
