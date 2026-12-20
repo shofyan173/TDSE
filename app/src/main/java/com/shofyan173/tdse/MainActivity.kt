@@ -17,6 +17,7 @@ import com.shofyan173.tdse.security.PrivacyGuard
 import com.shofyan173.tdse.security.SecretVault
 import com.shofyan173.tdse.telegram.RemoteFile
 import com.shofyan173.tdse.telegram.TdlibEngine
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -114,6 +115,12 @@ class MainActivity : FragmentActivity() {
                     .onFailure { errorMessage = it.message ?: "Kode tidak valid" } },
                 onPassword = { value -> runCatching { engine?.submitPassword(value) }
                     .onFailure { errorMessage = it.message ?: "Password tidak valid" } },
+                onEmail = { value -> runCatching { engine?.submitEmailAddress(value) }
+                    .onFailure { errorMessage = it.message ?: "Email tidak valid" } },
+                onEmailCode = { value -> runCatching { engine?.submitEmailCode(value) }
+                    .onFailure { errorMessage = it.message ?: "Kode email tidak valid" } },
+                onRegister = { first, last -> runCatching { engine?.registerUser(first, last) }
+                    .onFailure { errorMessage = it.message ?: "Pendaftaran gagal" } },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onDownload = { file ->
                     runCatching {
@@ -289,6 +296,9 @@ private fun TdseHome(
     onPhone: (String) -> Unit,
     onCode: (String) -> Unit,
     onPassword: (String) -> Unit,
+    onEmail: (String) -> Unit,
+    onEmailCode: (String) -> Unit,
+    onRegister: (String, String) -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onDownload: (RemoteFile) -> Unit
 ) {
@@ -298,6 +308,11 @@ private fun TdseHome(
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var emailCode by remember { mutableStateOf("") }
+    var firstName by remember { mutableStateOf("") }
+    var lastName by remember { mutableStateOf("") }
+    var termsAccepted by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri ->
@@ -376,6 +391,33 @@ private fun TdseHome(
                             "Kode verifikasi", { onCode(code) }, "Verifikasi kode")
                         "authorizationStateWaitPassword" -> AuthEntry("Password dua langkah", password, { password = it },
                             "Password Telegram", { onPassword(password) }, "Verifikasi password", secret = true)
+                        "authorizationStateWaitEmailAddress" -> AuthEntry("Verifikasi email", email, { email = it },
+                            "Alamat email", { onEmail(email) }, "Kirim kode email")
+                        "authorizationStateWaitEmailCode" -> AuthEntry("Kode verifikasi email", emailCode, { emailCode = it },
+                            "Kode dari email", { onEmailCode(emailCode) }, "Verifikasi email")
+                        "authorizationStateWaitRegistration" -> Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Pendaftaran akun Telegram", style = MaterialTheme.typography.titleMedium)
+                                Text("Akun ini belum terdaftar. Baca ketentuan Telegram sebelum melanjutkan.")
+                                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                                Text("Buka Ketentuan Layanan Telegram", color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { runCatching { uriHandler.openUri("https://telegram.org/tos") } })
+                                OutlinedTextField(firstName, { firstName = it }, label = { Text("Nama depan") }, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(lastName, { lastName = it }, label = { Text("Nama belakang (opsional)") }, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Switch(checked = termsAccepted, onCheckedChange = { termsAccepted = it })
+                                    Text("Saya menyetujui Ketentuan Layanan Telegram")
+                                }
+                                Button(onClick = { onRegister(firstName, lastName) },
+                                    enabled = termsAccepted && firstName.isNotBlank()) { Text("Daftarkan akun") }
+                            }
+                        }
+                        "authorizationStateWaitOtherDeviceConfirmation" -> Card {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("Konfirmasi dari perangkat lain", style = MaterialTheme.typography.titleMedium)
+                                Text("Selesaikan konfirmasi masuk pada perangkat Telegram yang sudah aktif.")
+                            }
+                        }
                     }
 
                     if (errorMessage.isNotBlank()) {
