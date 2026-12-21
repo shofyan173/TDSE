@@ -454,6 +454,7 @@ private fun TdseHome(
     var newestFirst by remember { mutableStateOf(true) }
     var selectedMessageIds by remember { mutableStateOf(setOf<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var gridMode by remember { mutableStateOf(false) }
     var apiId by remember(savedApiId) { mutableStateOf(savedApiId) }
     var apiHash by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -617,7 +618,10 @@ private fun TdseHome(
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     TextButton(onClick = { newestFirst = !newestFirst }) { Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑") }
-                                    Text("${remoteFiles.size} file")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(onClick = { gridMode = !gridMode }) { Text(if (gridMode) "Tampilan list" else "Tampilan grid") }
+                                        Text("${remoteFiles.size} file")
+                                    }
                                 }
                                 val visibleFiles = remoteFiles.filter { file ->
                                     val matchesName = file.fileName.contains(fileSearch, ignoreCase = true)
@@ -637,7 +641,25 @@ private fun TdseHome(
                                     }
                                 }
                                 if (visibleFiles.isEmpty()) Text("Tidak ada file yang cocok dengan filter.")
-                                visibleFiles.forEach { file ->
+                                if (gridMode) {
+                                    visibleFiles.chunked(2).forEach { pair ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            pair.forEach { file ->
+                                                Card(Modifier.weight(1f)) {
+                                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Text(file.fileName, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                                                        Text(android.text.format.Formatter.formatFileSize(context, file.sizeBytes), style = MaterialTheme.typography.bodySmall)
+                                                        androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
+                                                            selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
+                                                        })
+                                                        Button(onClick = { onDownload(file) }, modifier = Modifier.fillMaxWidth()) { Text("Unduh") }
+                                                    }
+                                                }
+                                            }
+                                            if (pair.size == 1) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                } else visibleFiles.forEach { file ->
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
                                             selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
