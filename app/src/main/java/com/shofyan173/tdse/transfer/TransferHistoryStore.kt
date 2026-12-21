@@ -1,0 +1,105 @@
+package com.shofyan173.tdse.transfer
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+enum class TransferDirection { UPLOAD, DOWNLOAD }
+enum class TransferState { QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED }
+
+data class TransferRecord(
+    val id: Long,
+    val fileName: String,
+    val direction: TransferDirection,
+    val state: TransferState,
+    val transferredBytes: Long,
+    val totalBytes: Long,
+    val updatedAt: Long,
+    val error: String?
+)
+
+/**
+ * App-private persistent transfer ledger. It stores metadata only, never file
+ * contents, Telegram credentials, OTPs, or session material.
+ */
+class TransferHistoryStore(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, "tdse_transfer_history.db", null, 1) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE transfers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                file_name TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                state TEXT NOT NULL,
+                transferred_bytes INTEGER NOT NULL DEFAULT 0,
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                error TEXT
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX transfers_updated_idx ON transfers(updated_at DESC)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Deliberately no destructive migration. Future schema changes must be versioned.
+    }
+
+    @Synchronized
+    fun add(fileName: String, direction: TransferDirection, totalBytes: Long = 0L): Long {
+        val values = ContentValues().apply {
+            put("file_name", fileName.take(255))
+            put("direction", direction.name)
+            put("state", TransferState.QUEUED.name)
+            put("transferred_bytes", 0L)
+            put("total_bytes", totalBytes.coerceAtLeast(0L))
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertOrThrow("transfers", null, values)
+    }
+
+    @Synchronized
+    fun update(id: Long, state: TransferState, transferred: Long = 0L,
+               total: Long = 0L, error: String? = null) {
+        val values = ContentValues().apply {
+            put("state", state.name)
+            put("transferred_bytes", transferred.coerceAtLeast(0L))
+            put("total_bytes", total.coerceAtLeast(0L))
+            put("updated_at", System.currentTimeMillis())
+            if (error == null) putNull("error") else put("error", error.take(500))
+        }
+        writableDatabase.update("transfers", values, "id = ?", arrayOf(id.toString()))
+    }
+
+    @Synchronized
+    fun recent(limit: Int = 100): List<TransferRecord> {
+        val records = mutableListOf<TransferRecord>()
+        readableDatabase.query(
+            "transfers", null, null, null, null, null, "updated_at DESC",
+            limit.coerceIn(1, 500).toString()
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                records += TransferRecord(
+                    id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                    fileName = cursor.getString(cursor.getColumnIndexOrThrow("file_name")),
+                    direction = TransferDirection.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("direction"))),
+                    state = TransferState.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("state"))),
+                    transferredBytes = cursor.getLong(cursor.getColumnIndexOrThrow("transferred_bytes")),
+                    totalBytes = cursor.getLong(cursor.getColumnIndexOrThrow("total_bytes")),
+                    updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow("updated_at")),
+                    error = cursor.getString(cursor.getColumnIndexOrThrow("error"))
+                )
+            }
+        }
+        return records
+    }
+
+    @Synchronized
+    fun clearCompleted() {
+        writableDatabase.delete(
+            "transfers", "state IN (?, ?)",
+            arrayOf(TransferState.COMPLETED.name, TransferState.CANCELLED.name)
+        )
+    }
+}
