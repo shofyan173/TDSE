@@ -1,0 +1,667 @@
+package com.shofyan173.tdse
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.shofyan173.tdse.security.AppLockState
+import com.shofyan173.tdse.security.PrivacyGuard
+import com.shofyan173.tdse.security.SecretVault
+import com.shofyan173.tdse.telegram.RemoteFile
+import com.shofyan173.tdse.telegram.TdlibEngine
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import java.io.File
+import java.io.FileInputStream
+import java.util.UUID
+
+class MainActivity : FragmentActivity() {
+    private lateinit var lockState: AppLockState
+    private lateinit var secretVault: SecretVault
+    private var unlockedState by mutableStateOf(false)
+    private var promptInProgress = false
+    private var logoutRequested = false
+    @Volatile private var engineGeneration = 0
+    private var engine: TdlibEngine? = null
+    private var connectionState by mutableStateOf("Belum tersambung")
+    private var authorizationState by mutableStateOf("Belum dimulai")
+    private var errorMessage by mutableStateOf("")
+    private var transferMessage by mutableStateOf("")
+    private var savedApiId by mutableStateOf("")
+    private var savedMessagesChatId by mutableStateOf(0L)
+    private var remoteFiles by mutableStateOf(emptyList<RemoteFile>())
+    private var historyOldestMessageId by mutableStateOf(0L)
+    private var historyHasMore by mutableStateOf(false)
+    private var historyLoading by mutableStateOf(false)
+    private var downloadedPath by mutableStateOf<String?>(null)
+    private var downloadedName by mutableStateOf("Unduhan")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        PrivacyGuard.enable(this)
+        lockState = AppLockState(this)
+        secretVault = SecretVault(this)
+        unlockedState = !lockState.enabled
+        savedApiId = getSharedPreferences("tdse_connection", MODE_PRIVATE)
+            .getInt("api_id", 0).takeIf { it > 0 }?.toString() ?: ""
+        setContent {
+            TdseHome(
+                lockEnabled = lockState.enabled,
+                unlocked = unlockedState,
+                connectionState = connectionState,
+                authorizationState = authorizationState,
+                errorMessage = errorMessage,
+                transferMessage = transferMessage,
+                savedApiId = savedApiId,
+                apiHashSaved = runCatching { !secretVault.get("telegram.api_hash").isNullOrBlank() }.getOrDefault(false),
+                savedMessagesReady = savedMessagesChatId != 0L,
+                remoteFiles = remoteFiles,
+                historyHasMore = historyHasMore,
+                historyLoading = historyLoading,
+                downloadedPath = downloadedPath,
+                downloadedName = downloadedName,
+                onLockChanged = { enabled ->
+                    if (enabled) {
+                        if (canAuthenticate()) {
+                            lockState.enabled = true
+                            unlockedState = false
+                            authenticate()
+                        } else errorMessage = "Daftarkan biometrik atau kunci layar perangkat terlebih dahulu."
+                    } else {
+                        lockState.enabled = false
+                        unlockedState = true
+                    }
+                },
+                onUnlock = { authenticate() },
+                onConnect = { id, hash -> connectTelegram(id, hash) },
+                onPhone = { value -> runCatching { engine?.submitPhoneNumber(value) }
+                    .onFailure { errorMessage = it.message ?: "Nomor telepon tidak valid" } },
+                onCode = { value -> runCatching { engine?.submitCode(value) }
+                    .onFailure { errorMessage = it.message ?: "Kode tidak valid" } },
+                onPassword = { value -> runCatching { engine?.submitPassword(value) }
+                    .onFailure { errorMessage = it.message ?: "Password tidak valid" } },
+                onEmail = { value -> runCatching { engine?.submitEmailAddress(value) }
+                    .onFailure { errorMessage = it.message ?: "Email tidak valid" } },
+                onEmailCode = { value -> runCatching { engine?.submitEmailCode(value) }
+                    .onFailure { errorMessage = it.message ?: "Kode email tidak valid" } },
+                onRegister = { first, last -> runCatching { engine?.registerUser(first, last) }
+                    .onFailure { errorMessage = it.message ?: "Pendaftaran gagal" } },
+                onLogout = { logoutTelegram() },
+                onLoadMore = { loadMoreHistory() },
+                onUpload = { uris -> uploadSelectedFiles(uris) },
+                onDownload = { file ->
+                    runCatching {
+                        transferMessage = "Memulai unduhan: ${file.fileName}"
+                        engine?.downloadFile(file.fileId)
+                    }.onFailure { errorMessage = it.message ?: "Unduhan gagal dimulai" }
+                }
+            )
+        }
+    }
+
+    private fun connectTelegram(apiIdText: String, apiHashText: String) {
+        if (logoutRequested) {
+            errorMessage = "Tunggu proses logout selesai sebelum menghubungkan akun lagi."
+            return
+        }
+        val apiId = apiIdText.toIntOrNull()
+        if (apiId == null || apiId <= 0) {
+            errorMessage = "API ID harus berupa angka positif."
+            return
+        }
+        val apiHash = apiHashText.trim().ifBlank {
+            runCatching { secretVault.get("telegram.api_hash").orEmpty() }.getOrDefault("")
+        }
+        if (!apiHash.matches(Regex("^[0-9a-fA-F]{32}$"))) {
+            errorMessage = "API hash harus berupa 32 karakter heksadesimal dari my.telegram.org."
+            return
+        }
+        runCatching {
+            secretVault.put("telegram.api_hash", apiHash)
+            getSharedPreferences("tdse_connection", MODE_PRIVATE).edit().putInt("api_id", apiId).commit()
+            savedApiId = apiId.toString()
+            val generation = ++engineGeneration
+            engine?.close()
+            connectionState = "Menghubungkan ke Telegram…"
+            authorizationState = "Menunggu status otorisasi"
+            errorMessage = ""
+            savedMessagesChatId = 0L
+            remoteFiles = emptyList()
+            historyOldestMessageId = 0L
+            historyHasMore = false
+            historyLoading = false
+            engine = TdlibEngine(this, apiId, apiHash, object : TdlibEngine.Listener {
+                override fun onAuthorizationState(state: String) {
+                    runOnUiThread { if (generation == engineGeneration) authorizationState = state }
+                }
+                override fun onReady() {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        connectionState = "Terhubung"
+                        authorizationState = "authorizationStateReady"
+                        errorMessage = ""
+                    }
+                }
+                override fun onSavedMessagesReady(chatId: Long) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        savedMessagesChatId = chatId
+                        historyOldestMessageId = 0L
+                        historyHasMore = false
+                        historyLoading = true
+                        transferMessage = "Pesan Tersimpan siap"
+                    }
+                }
+                override fun onRemoteFiles(files: List<RemoteFile>) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        remoteFiles = (remoteFiles + files)
+                            .distinctBy { it.messageId }
+                            .sortedByDescending { it.messageId }
+                    }
+                }
+                override fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        if (oldestMessageId != 0L) historyOldestMessageId = oldestMessageId
+                        historyHasMore = hasMore
+                        historyLoading = false
+                    }
+                }
+                override fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        val percent = if (total > 0) (downloaded * 100 / total).coerceIn(0, 100) else 0
+                        transferMessage = if (localPath != null) "Unduhan selesai" else "Transfer $percent%"
+                        if (localPath != null) {
+                            downloadedPath = localPath
+                            downloadedName = remoteFiles.firstOrNull { it.fileId == fileId }?.fileName ?: File(localPath).name
+                        }
+                    }
+                }
+                override fun onUploadCompleted(fileId: Int, localPath: String?) {
+                    if (localPath == null) return
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        runCatching {
+                            val root = File(cacheDir, "tdse_uploads").canonicalFile
+                            val uploaded = File(localPath).canonicalFile
+                            if (uploaded.path.startsWith(root.path + File.separator)) {
+                                uploaded.delete()
+                                uploaded.parentFile?.delete()
+                            }
+                            transferMessage = "Unggah selesai"
+                        }
+                    }
+                }
+                override fun onError(message: String) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        errorMessage = message
+                        historyLoading = false
+                        if (logoutRequested) {
+                            logoutRequested = false
+                            connectionState = "Terhubung"
+                        }
+                    }
+                }
+                override fun onClosed() {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        if (logoutRequested) {
+                            runCatching {
+                                secretVault.remove("tdlib.database_key")
+                                getDir("telegram-db", MODE_PRIVATE).deleteRecursively()
+                                getDir("telegram-files", MODE_PRIVATE).deleteRecursively()
+                                File(cacheDir, "tdse_uploads").deleteRecursively()
+                            }.onFailure { errorMessage = "Sesi ditutup, tetapi sebagian data lokal gagal dihapus." }
+                            logoutRequested = false
+                            engine = null
+                            savedMessagesChatId = 0L
+                            remoteFiles = emptyList()
+                            historyOldestMessageId = 0L
+                            historyHasMore = false
+                            historyLoading = false
+                            downloadedPath = null
+                            connectionState = "Keluar dari akun"
+                            authorizationState = "authorizationStateClosed"
+                            transferMessage = "Sesi Telegram dan data lokal dihapus oleh TDLib."
+                        } else {
+                            connectionState = "Koneksi ditutup"
+                        }
+                    }
+                }
+            }).also { it.start() }
+        }.onFailure {
+            connectionState = "Gagal memulai"
+            errorMessage = it.message ?: "Tidak dapat memulai mesin Telegram."
+        }
+    }
+
+    private fun logoutTelegram() {
+        if (logoutRequested) return
+        if (engine == null || authorizationState != "authorizationStateReady") {
+            errorMessage = "Tidak ada sesi Telegram aktif untuk dikeluarkan."
+            return
+        }
+        logoutRequested = true
+        connectionState = "Mengeluarkan akun dan menghapus data lokal…"
+        runCatching { engine?.logOut() }
+            .onFailure {
+                logoutRequested = false
+                errorMessage = it.message ?: "Logout tidak dapat dimulai."
+            }
+    }
+
+    private fun loadMoreHistory() {
+        if (logoutRequested || historyLoading || !historyHasMore || savedMessagesChatId == 0L) return
+        historyLoading = true
+        engine?.requestChatHistory(savedMessagesChatId, historyOldestMessageId)
+            ?: run { historyLoading = false }
+    }
+
+    private fun uploadSelectedFiles(uris: List<Uri>) {
+        if (logoutRequested) return
+        if (savedMessagesChatId == 0L || uris.isEmpty()) {
+            errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
+            return
+        }
+        Thread {
+            uris.forEach { uri ->
+                runCatching {
+                    val originalName = queryDisplayName(uri)
+                    val mimeType = contentResolver.getType(uri).orEmpty()
+                    val name = ensureFileExtension(originalName, mimeType)
+                    val directory = File(cacheDir, "tdse_uploads").apply { mkdirs() }
+                    val safeName = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100)
+                    val uploadFolder = File(directory, UUID.randomUUID().toString()).apply { mkdirs() }
+                    val target = File(uploadFolder, safeName.ifBlank { "file.bin" })
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Tidak dapat membaca file yang dipilih")
+                    engine?.uploadMedia(target.absolutePath, mimeType)
+                        ?: error("Mesin Telegram belum siap")
+                    runOnUiThread { transferMessage = "Mengunggah: $name" }
+                }.onFailure {
+                    runOnUiThread { errorMessage = it.message ?: "Gagal menyiapkan file untuk diunggah" }
+                }
+            }
+        }.start()
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) return cursor.getString(index)
+            }
+        }
+        return uri.lastPathSegment ?: "file"
+    }
+
+    private fun ensureFileExtension(name: String, mimeType: String): String {
+        val cleanName = name.substringAfterLast('/')
+        if (cleanName.substringAfterLast('.', "").isNotBlank() && cleanName.contains('.')) return cleanName
+        val extension = android.webkit.MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(mimeType.lowercase())
+        return if (!extension.isNullOrBlank()) "$cleanName.$extension" else cleanName
+    }
+
+    private fun canAuthenticate(): Boolean {
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        else BiometricManager.Authenticators.BIOMETRIC_STRONG
+        return BiometricManager.from(this).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    private fun authenticate() {
+        if (promptInProgress || !lockState.enabled) return
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        else BiometricManager.Authenticators.BIOMETRIC_STRONG
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) return
+        promptInProgress = true
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    promptInProgress = false
+                    unlockedState = true
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    promptInProgress = false
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) unlockedState = false
+                }
+                override fun onAuthenticationFailed() { unlockedState = false }
+            })
+        val builder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Buka TDSE")
+            .setSubtitle("Verifikasi identitas untuk mengakses ruang penyimpanan")
+            .setAllowedAuthenticators(authenticators)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) builder.setNegativeButtonText("Batal")
+        prompt.authenticate(builder.build())
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && !logoutRequested) engine?.close()
+        super.onDestroy()
+    }
+
+    override fun onStop() {
+        if (::lockState.isInitialized && lockState.enabled) unlockedState = false
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::lockState.isInitialized && lockState.enabled && !unlockedState) window.decorView.post { authenticate() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TdseHome(
+    lockEnabled: Boolean,
+    unlocked: Boolean,
+    connectionState: String,
+    authorizationState: String,
+    errorMessage: String,
+    transferMessage: String,
+    savedApiId: String,
+    apiHashSaved: Boolean,
+    savedMessagesReady: Boolean,
+    remoteFiles: List<RemoteFile>,
+    historyHasMore: Boolean,
+    historyLoading: Boolean,
+    downloadedPath: String?,
+    downloadedName: String,
+    onLockChanged: (Boolean) -> Unit,
+    onUnlock: () -> Unit,
+    onConnect: (String, String) -> Unit,
+    onPhone: (String) -> Unit,
+    onCode: (String) -> Unit,
+    onPassword: (String) -> Unit,
+    onEmail: (String) -> Unit,
+    onEmailCode: (String) -> Unit,
+    onRegister: (String, String) -> Unit,
+    onLogout: () -> Unit,
+    onLoadMore: () -> Unit,
+    onUpload: (List<Uri>) -> Unit,
+    onDownload: (RemoteFile) -> Unit
+) {
+    var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
+    var apiId by remember(savedApiId) { mutableStateOf(savedApiId) }
+    var apiHash by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var emailCode by remember { mutableStateOf("") }
+    var firstName by remember { mutableStateOf("") }
+    var lastName by remember { mutableStateOf("") }
+    var termsAccepted by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        selectedUris = uris
+    }
+    val saveDownload = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destination ->
+        val source = downloadedPath
+        if (destination != null && source != null) {
+            Thread {
+                runCatching {
+                    FileInputStream(File(source)).use { input ->
+                        context.contentResolver.openOutputStream(destination)?.use { output -> input.copyTo(output) }
+                            ?: error("Tidak dapat menyimpan file tujuan")
+                    }
+                }
+            }.start()
+        }
+    }
+
+    MaterialTheme {
+        Scaffold(topBar = { TopAppBar(title = { Text("TDSE") }) }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (!unlocked) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            androidx.compose.material3.Icon(Icons.Rounded.Lock, contentDescription = null)
+                            Text("TDSE terkunci", style = MaterialTheme.typography.titleLarge)
+                            Text("Autentikasi biometrik atau kredensial perangkat diperlukan sebelum data ditampilkan.")
+                            Button(onClick = onUnlock) { Text("Coba buka lagi") }
+                        }
+                    }
+                } else {
+                    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Telegram Drive Secure Edition", style = MaterialTheme.typography.titleLarge)
+                            Text("Klien Telegram mandiri dengan penyimpanan lokal terenkripsi.")
+                            Text("Koneksi: $connectionState", style = MaterialTheme.typography.labelMedium)
+                            Text("Status: $authorizationState", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                androidx.compose.material3.Icon(Icons.Rounded.Security, contentDescription = null)
+                                Text("Kunci aplikasi", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(if (lockEnabled) "Aktif" else "Nonaktif")
+                                Switch(checked = lockEnabled, onCheckedChange = onLockChanged)
+                            }
+                            Text("Screenshot dan pratinjau aplikasi di layar terbaru diblokir.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    Card {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Hubungkan akun Telegram", style = MaterialTheme.typography.titleMedium)
+                            Text("Buat API ID dan API hash milik Anda di my.telegram.org. API hash disimpan terenkripsi.",
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedTextField(apiId, { apiId = it.filter { digit -> digit.isDigit() } },
+                                label = { Text("Telegram API ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(apiHash, { apiHash = it },
+                                label = { Text(if (apiHashSaved) "API hash tersimpan (isi untuk mengganti)" else "Telegram API hash") },
+                                visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = { onConnect(apiId, apiHash); apiHash = "" }, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan") }
+                        }
+                    }
+
+                    when (authorizationState) {
+                        "authorizationStateWaitPhoneNumber" -> AuthEntry("Nomor telepon", phone, { phone = it },
+                            "Contoh +628123456789", { onPhone(phone); phone = "" }, "Kirim kode")
+                        "authorizationStateWaitCode" -> AuthEntry("Kode Telegram", code, { code = it },
+                            "Kode verifikasi", { onCode(code); code = "" }, "Verifikasi kode")
+                        "authorizationStateWaitPassword" -> AuthEntry("Password dua langkah", password, { password = it },
+                            "Password Telegram", { onPassword(password); password = "" }, "Verifikasi password", secret = true)
+                        "authorizationStateWaitEmailAddress" -> AuthEntry("Verifikasi email", email, { email = it },
+                            "Alamat email", { onEmail(email); email = "" }, "Kirim kode email")
+                        "authorizationStateWaitEmailCode" -> AuthEntry("Kode verifikasi email", emailCode, { emailCode = it },
+                            "Kode dari email", { onEmailCode(emailCode); emailCode = "" }, "Verifikasi email")
+                        "authorizationStateWaitRegistration" -> Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Pendaftaran akun Telegram", style = MaterialTheme.typography.titleMedium)
+                                Text("Akun ini belum terdaftar. Baca ketentuan Telegram sebelum melanjutkan.")
+                                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                                Text("Buka Ketentuan Layanan Telegram", color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { runCatching { uriHandler.openUri("https://telegram.org/tos") } })
+                                OutlinedTextField(firstName, { firstName = it }, label = { Text("Nama depan") }, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(lastName, { lastName = it }, label = { Text("Nama belakang (opsional)") }, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Switch(checked = termsAccepted, onCheckedChange = { termsAccepted = it })
+                                    Text("Saya menyetujui Ketentuan Layanan Telegram")
+                                }
+                                Button(onClick = { onRegister(firstName, lastName) },
+                                    enabled = termsAccepted && firstName.isNotBlank()) { Text("Daftarkan akun") }
+                            }
+                        }
+                        "authorizationStateWaitOtherDeviceConfirmation" -> Card {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("Konfirmasi dari perangkat lain", style = MaterialTheme.typography.titleMedium)
+                                Text("Selesaikan konfirmasi masuk pada perangkat Telegram yang sudah aktif.")
+                            }
+                        }
+                    }
+
+                    if (errorMessage.isNotBlank()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                            Text(errorMessage, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+
+                    if (savedMessagesReady) {
+                        Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null)
+                                    Text("Pesan Tersimpan", style = MaterialTheme.typography.titleMedium)
+                                }
+                                Text("File di ruang pribadi Telegram Anda.", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Catatan keamanan: Pesan Tersimpan adalah Cloud Chat Telegram, bukan Secret Chat end-to-end. Jangan unggah dokumen yang sangat sensitif.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                if (remoteFiles.isEmpty()) Text("Belum ada file pada riwayat yang dimuat.")
+                                LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(remoteFiles) { file ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
+                                                Text("${file.mediaType} · ${file.sizeBytes} byte", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            Button(onClick = { onDownload(file) }) {
+                                                androidx.compose.material3.Icon(Icons.Rounded.Download, contentDescription = "Unduh")
+                                            }
+                                        }
+                                    }
+                                }
+                                if (historyLoading) Text("Memuat riwayat…", style = MaterialTheme.typography.bodySmall)
+                                if (historyHasMore) {
+                                    Button(onClick = onLoadMore, enabled = !historyLoading, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Muat file lebih lama")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (authorizationState == "authorizationStateReady") {
+                        Button(onClick = { showLogoutConfirm = true },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text("Keluar dari akun dan hapus data lokal")
+                        }
+                    }
+
+                    if (showLogoutConfirm) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showLogoutConfirm = false },
+                            title = { Text("Keluar dari Telegram?") },
+                            text = { Text("TDLib akan mengakhiri sesi Telegram dan menghapus database serta file lokal aplikasi. Akun Telegram Anda tidak dihapus. Tindakan ini tidak dapat dibatalkan.") },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    showLogoutConfirm = false
+                                    onLogout()
+                                }) { Text("Keluar dan hapus data") }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = { showLogoutConfirm = false }) {
+                                    Text("Batal")
+                                }
+                            }
+                        )
+                    }
+
+                    Text("File perangkat", style = MaterialTheme.typography.titleMedium)
+                    Button(onClick = { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) {
+                        androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
+                        Text(" Pilih file dari perangkat")
+                    }
+                    if (selectedUris.isNotEmpty()) {
+                        Text("${selectedUris.size} file dipilih")
+                        Button(onClick = { onUpload(selectedUris) }, enabled = savedMessagesReady, modifier = Modifier.fillMaxWidth()) {
+                            androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
+                            Text(" Kirim ke Pesan Tersimpan")
+                        }
+                    }
+                    if (transferMessage.isNotBlank()) Text(transferMessage, style = MaterialTheme.typography.bodySmall)
+                    if (downloadedPath != null) {
+                        Button(onClick = { saveDownload.launch(downloadedName) }, Modifier.fillMaxWidth()) {
+                            Text("Simpan hasil unduhan ke perangkat")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthEntry(
+    title: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    hint: String,
+    onSubmit: () -> Unit,
+    buttonText: String,
+    secret: Boolean = false
+) {
+    Card {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = value, onValueChange = onValueChange, label = { Text(hint) },
+                visualTransformation = if (secret) PasswordVisualTransformation()
+                    else androidx.compose.ui.text.input.VisualTransformation.None,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(onClick = onSubmit) { Text(buttonText) }
+        }
+    }
+}
