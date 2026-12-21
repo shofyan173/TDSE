@@ -310,7 +310,9 @@ class MainActivity : FragmentActivity() {
         Thread {
             uris.forEach { uri ->
                 runCatching {
-                    val name = queryDisplayName(uri)
+                    val originalName = queryDisplayName(uri)
+                    val mimeType = contentResolver.getType(uri).orEmpty()
+                    val name = ensureFileExtension(originalName, mimeType)
                     val directory = File(cacheDir, "tdse_uploads").apply { mkdirs() }
                     val safeName = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100)
                     val uploadFolder = File(directory, UUID.randomUUID().toString()).apply { mkdirs() }
@@ -318,7 +320,8 @@ class MainActivity : FragmentActivity() {
                     contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
                     } ?: error("Tidak dapat membaca file yang dipilih")
-                    engine?.uploadDocument(target.absolutePath)
+                    engine?.uploadMedia(target.absolutePath, mimeType)
+                        ?: error("Mesin Telegram belum siap")
                     runOnUiThread { transferMessage = "Mengunggah: $name" }
                 }.onFailure {
                     runOnUiThread { errorMessage = it.message ?: "Gagal menyiapkan file untuk diunggah" }
@@ -334,7 +337,15 @@ class MainActivity : FragmentActivity() {
                 if (index >= 0) return cursor.getString(index)
             }
         }
-        return uri.lastPathSegment ?: "file.bin"
+        return uri.lastPathSegment ?: "file"
+    }
+
+    private fun ensureFileExtension(name: String, mimeType: String): String {
+        val cleanName = name.substringAfterLast('/')
+        if (cleanName.substringAfterLast('.', "").isNotBlank() && cleanName.contains('.')) return cleanName
+        val extension = android.webkit.MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(mimeType.lowercase())
+        return if (!extension.isNullOrBlank()) "$cleanName.$extension" else cleanName
     }
 
     private fun canAuthenticate(): Boolean {
