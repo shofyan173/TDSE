@@ -644,8 +644,10 @@ private fun TdseHome(
                         OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it },
                             label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                                        Text("File perangkat", style = MaterialTheme.typography.titleMedium)
+                    }
+
                     if (selectedPage == 0) {
+                    Text("File perangkat", style = MaterialTheme.typography.titleMedium)
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) {
                         androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
                         Text(" Pilih file dari perangkat")
