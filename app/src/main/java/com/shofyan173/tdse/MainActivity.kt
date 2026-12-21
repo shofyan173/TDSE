@@ -133,8 +133,15 @@ class MainActivity : FragmentActivity() {
                 onDownload = { file ->
                     runCatching {
                         transferMessage = "Memulai unduhan: ${file.fileName}"
-                        engine?.downloadFile(file.fileId)
+                        engine?.downloadFile(file.fileId) ?: error("Mesin Telegram belum siap")
                     }.onFailure { errorMessage = it.message ?: "Unduhan gagal dimulai" }
+                },
+                onDelete = { files ->
+                    runCatching {
+                        engine?.deleteMessages(savedMessagesChatId, files.map { it.messageId })
+                            ?: error("Mesin Telegram belum siap")
+                        transferMessage = "Menghapus ${files.size} file dari Pesan Tersimpan…"
+                    }.onFailure { errorMessage = it.message ?: "Penghapusan gagal" }
                 }
             )
         }
@@ -428,11 +435,16 @@ private fun TdseHome(
     onLogout: () -> Unit,
     onLoadMore: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
-    onDownload: (RemoteFile) -> Unit
+    onDownload: (RemoteFile) -> Unit,
+    onDelete: (List<RemoteFile>) -> Unit
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
     var selectedPage by remember { mutableIntStateOf(0) }
     var fileSearch by remember { mutableStateOf("") }
+    var categoryFilter by remember { mutableStateOf("Semua") }
+    var newestFirst by remember { mutableStateOf(true) }
+    var selectedMessageIds by remember { mutableStateOf(setOf<Long>()) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var apiId by remember(savedApiId) { mutableStateOf(savedApiId) }
     var apiHash by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -584,36 +596,69 @@ private fun TdseHome(
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null)
-                                    Text("Pesan Tersimpan", style = MaterialTheme.typography.titleMedium)
+                                    Text("File Manager · Pesan Tersimpan", style = MaterialTheme.typography.titleMedium)
                                 }
-                                Text("File di ruang pribadi Telegram Anda.", style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    "Catatan keamanan: Pesan Tersimpan adalah Cloud Chat Telegram, bukan Secret Chat end-to-end. Jangan unggah dokumen yang sangat sensitif.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                if (remoteFiles.isEmpty()) Text("Belum ada file pada riwayat yang dimuat.")
-                                LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(remoteFiles.filter { it.fileName.contains(fileSearch, ignoreCase = true) }) { file ->
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
-                                                Text("${file.mediaType} · ${file.sizeBytes} byte", style = MaterialTheme.typography.bodySmall)
-                                            }
-                                            Button(onClick = { onDownload(file) }) {
-                                                androidx.compose.material3.Icon(Icons.Rounded.Download, contentDescription = "Unduh")
-                                            }
+                                Text("Daftar ini membaca pesan Telegram langsung; file tidak diunggah ulang.", style = MaterialTheme.typography.bodySmall)
+                                Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("Semua", "Foto", "Video", "Dokumen", "Audio").forEach { category ->
+                                        androidx.compose.material3.FilterChip(selected = categoryFilter == category, onClick = { categoryFilter = category }, label = { Text(category) })
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton(onClick = { newestFirst = !newestFirst }) { Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑") }
+                                    Text("${remoteFiles.size} file")
+                                }
+                                val visibleFiles = remoteFiles.filter { file ->
+                                    val matchesName = file.fileName.contains(fileSearch, ignoreCase = true)
+                                    val matchesCategory = when (categoryFilter) {
+                                        "Foto" -> file.mediaType == "messagePhoto"
+                                        "Video" -> file.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")
+                                        "Audio" -> file.mediaType in setOf("messageAudio", "messageVoiceNote")
+                                        "Dokumen" -> file.mediaType == "messageDocument"
+                                        else -> true
+                                    }
+                                    matchesName && matchesCategory
+                                }.let { list -> if (newestFirst) list.sortedByDescending { it.messageId } else list.sortedBy { it.messageId } }
+                                if (selectedMessageIds.isNotEmpty()) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${selectedMessageIds.size} dipilih")
+                                        TextButton(onClick = { showDeleteConfirm = true }) { Text("Hapus dari Telegram") }
+                                    }
+                                }
+                                if (visibleFiles.isEmpty()) Text("Tidak ada file yang cocok dengan filter.")
+                                visibleFiles.forEach { file ->
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
+                                            selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
+                                        })
+                                        Column(Modifier.weight(1f)) {
+                                            Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
+                                            Text("${file.mediaType.removePrefix("message")} · ${android.text.format.Formatter.formatFileSize(context, file.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
                                         }
+                                        Button(onClick = { onDownload(file) }) { Text("Unduh") }
                                     }
+                                    androidx.compose.material3.HorizontalDivider()
                                 }
-                                if (historyLoading) Text("Memuat riwayat…", style = MaterialTheme.typography.bodySmall)
-                                if (historyHasMore) {
-                                    Button(onClick = onLoadMore, enabled = !historyLoading, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Muat file lebih lama")
-                                    }
-                                }
+                                if (historyLoading) Text("Sinkronisasi riwayat…", style = MaterialTheme.typography.bodySmall)
+                                if (historyHasMore) Button(onClick = onLoadMore, enabled = !historyLoading, modifier = Modifier.fillMaxWidth()) { Text("Muat file lebih lama") }
                             }
                         }
+                    }
+                    if (showDeleteConfirm) {
+                        val deleting = remoteFiles.filter { it.messageId in selectedMessageIds }
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showDeleteConfirm = false },
+                            title = { Text("Hapus file dari Telegram?") },
+                            text = { Text("${deleting.size} pesan akan dihapus dari Pesan Tersimpan. Tindakan ini tidak dapat dibatalkan.") },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                                onDelete(deleting)
+                                selectedMessageIds = emptySet()
+                                showDeleteConfirm = false
+                            }) { Text("Hapus") } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { showDeleteConfirm = false }) { Text("Batal") } }
+                        )
                     }
 
                     if (authorizationState == "authorizationStateReady") {
@@ -644,12 +689,18 @@ private fun TdseHome(
 
                     }
 
-                    if (selectedPage == 1) {
-                    if (savedMessagesReady) {
-                        Text("Semua file di Saved Messages", style = MaterialTheme.typography.titleMedium)
-                        OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it },
-                            label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
+                    if (selectedPage == 0 && savedMessagesReady) {
+                        Text("Unduh dari Telegram", style = MaterialTheme.typography.titleMedium)
+                        remoteFiles.take(8).forEach { file ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(file.fileName, maxLines = 1)
+                                    Text(android.text.format.Formatter.formatFileSize(context, file.sizeBytes), style = MaterialTheme.typography.bodySmall)
+                                }
+                                Button(onClick = { onDownload(file) }) { Text("Unduh") }
+                            }
+                        }
+                        if (historyHasMore) Text("Masih ada riwayat lain di File Manager.", style = MaterialTheme.typography.bodySmall)
                     }
 
                     if (selectedPage == 0) {
