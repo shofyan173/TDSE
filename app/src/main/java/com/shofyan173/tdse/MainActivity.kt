@@ -45,6 +45,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
@@ -240,6 +241,14 @@ class MainActivity : FragmentActivity() {
                             }
                             transferMessage = "Unggah selesai"
                         }
+                    }
+                }
+                override fun onMessagesDeleted(messageIds: List<Long>) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        val removed = messageIds.toSet()
+                        remoteFiles = remoteFiles.filterNot { it.messageId in removed }
+                        transferMessage = "${removed.size} file dihapus dari Pesan Tersimpan"
                     }
                 }
                 override fun onError(message: String) {
