@@ -17,6 +17,9 @@ import com.shofyan173.tdse.security.PrivacyGuard
 import com.shofyan173.tdse.security.SecretVault
 import com.shofyan173.tdse.telegram.RemoteFile
 import com.shofyan173.tdse.telegram.TdlibEngine
+import com.shofyan173.tdse.transfer.TransferHistoryStore
+import com.shofyan173.tdse.transfer.TransferDirection
+import com.shofyan173.tdse.transfer.TransferState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,12 +80,16 @@ class MainActivity : FragmentActivity() {
     private var historyLoading by mutableStateOf(false)
     private var downloadedPath by mutableStateOf<String?>(null)
     private var downloadedName by mutableStateOf("Unduhan")
+    private lateinit var transferHistory: TransferHistoryStore
+    private val downloadHistoryIds = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    @Volatile private var activeUploadHistoryId: Long = -1L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PrivacyGuard.enable(this)
         lockState = AppLockState(this)
         secretVault = SecretVault(this)
+        transferHistory = TransferHistoryStore(this)
         unlockedState = !lockState.enabled
         savedApiId = getSharedPreferences("tdse_connection", MODE_PRIVATE)
             .getInt("api_id", 0).takeIf { it > 0 }?.toString() ?: ""
@@ -134,6 +141,9 @@ class MainActivity : FragmentActivity() {
                 onDownload = { file ->
                     runCatching {
                         transferMessage = "Memulai unduhan: ${file.fileName}"
+                        val historyId = transferHistory.add(file.fileName, TransferDirection.DOWNLOAD, file.sizeBytes)
+                        downloadHistoryIds[file.fileId] = historyId
+                        transferHistory.update(historyId, TransferState.RUNNING, 0L, file.sizeBytes)
                         engine?.downloadFile(file.fileId) ?: error("Mesin Telegram belum siap")
                     }.onFailure { errorMessage = it.message ?: "Unduhan gagal dimulai" }
                 },
@@ -222,6 +232,10 @@ class MainActivity : FragmentActivity() {
                         if (generation != engineGeneration) return@runOnUiThread
                         val percent = if (total > 0) (downloaded * 100 / total).coerceIn(0, 100) else 0
                         transferMessage = if (localPath != null) "Unduhan selesai" else "Transfer $percent%"
+                        downloadHistoryIds[fileId]?.let { historyId ->
+                            transferHistory.update(historyId, if (localPath != null) TransferState.COMPLETED else TransferState.RUNNING, downloaded, total)
+                            if (localPath != null) downloadHistoryIds.remove(fileId)
+                        }
                         if (localPath != null) {
                             downloadedPath = localPath
                             downloadedName = remoteFiles.firstOrNull { it.fileId == fileId }?.fileName ?: File(localPath).name
@@ -238,6 +252,10 @@ class MainActivity : FragmentActivity() {
                             if (uploaded.path.startsWith(root.path + File.separator)) {
                                 uploaded.delete()
                                 uploaded.parentFile?.delete()
+                            }
+                            if (activeUploadHistoryId > 0L) {
+                                transferHistory.update(activeUploadHistoryId, TransferState.COMPLETED)
+                                activeUploadHistoryId = -1L
                             }
                             transferMessage = "Unggah selesai"
                         }
@@ -336,6 +354,9 @@ class MainActivity : FragmentActivity() {
                     contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
                     } ?: error("Tidak dapat membaca file yang dipilih")
+                    val historyId = transferHistory.add(name, TransferDirection.UPLOAD, target.length())
+                    activeUploadHistoryId = historyId
+                    transferHistory.update(historyId, TransferState.RUNNING, 0L, target.length())
                     engine?.uploadMedia(target.absolutePath, mimeType)
                         ?: error("Mesin Telegram belum siap")
                     runOnUiThread { transferMessage = "Mengunggah: $name" }
