@@ -83,7 +83,7 @@ class MainActivity : FragmentActivity() {
     private var downloadedName by mutableStateOf("Unduhan")
     private lateinit var transferHistory: TransferHistoryStore
     private val downloadHistoryIds = java.util.concurrent.ConcurrentHashMap<Int, Long>()
-    @Volatile private var activeUploadHistoryId: Long = -1L
+    private val uploadHistoryByPath = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var transferHistoryRecords by mutableStateOf(emptyList<TransferRecord>())
     private fun refreshTransferHistory() { if (::transferHistory.isInitialized) transferHistoryRecords = transferHistory.recent(30) }
 
@@ -259,10 +259,9 @@ class MainActivity : FragmentActivity() {
                                 uploaded.delete()
                                 uploaded.parentFile?.delete()
                             }
-                            if (activeUploadHistoryId > 0L) {
-                                transferHistory.update(activeUploadHistoryId, TransferState.COMPLETED)
+                            uploadHistoryByPath.remove(localPath)?.let { historyId ->
+                                transferHistory.update(historyId, TransferState.COMPLETED)
                                 refreshTransferHistory()
-                                activeUploadHistoryId = -1L
                             }
                             transferMessage = "Unggah selesai"
                         }
@@ -362,12 +361,17 @@ class MainActivity : FragmentActivity() {
                         target.outputStream().use { output -> input.copyTo(output) }
                     } ?: error("Tidak dapat membaca file yang dipilih")
                     val historyId = transferHistory.add(name, TransferDirection.UPLOAD, target.length())
-                    activeUploadHistoryId = historyId
                     transferHistory.update(historyId, TransferState.RUNNING, 0L, target.length())
-                    runOnUiThread { refreshTransferHistory() }
-                    engine?.uploadMedia(target.absolutePath, mimeType)
-                        ?: error("Mesin Telegram belum siap")
-                    runOnUiThread { transferMessage = "Mengunggah: $name" }
+                    uploadHistoryByPath[target.canonicalPath] = historyId
+                    runOnUiThread { refreshTransferHistory(); transferMessage = "Mengunggah: $name" }
+                    try {
+                        engine?.uploadMedia(target.absolutePath, mimeType)
+                            ?: error("Mesin Telegram belum siap")
+                    } catch (error: Throwable) {
+                        uploadHistoryByPath.remove(target.canonicalPath)
+                        transferHistory.update(historyId, TransferState.FAILED, 0L, target.length(), error.message ?: "Unggah gagal")
+                        runOnUiThread { refreshTransferHistory(); errorMessage = error.message ?: "Gagal mengunggah $name" }
+                    }
                 }.onFailure {
                     runOnUiThread { errorMessage = it.message ?: "Gagal menyiapkan file untuk diunggah" }
                 }
