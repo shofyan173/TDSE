@@ -42,6 +42,7 @@ class TdlibEngine(
         fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean)
         fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
         fun onUploadCompleted(fileId: Int, localPath: String?)
+        fun onMessagesDeleted(messageIds: List<Long>)
         fun onError(message: String)
         fun onClosed()
     }
@@ -61,6 +62,8 @@ class TdlibEngine(
     @Volatile private var getChatRequestId: Long = -1
     @Volatile private var historyRequestId: Long = -1
     @Volatile private var historyRequestFromId: Long = 0
+    @Volatile private var deleteRequestId: Long = -1
+    @Volatile private var deleteMessageIds: List<Long> = emptyList()
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
@@ -140,6 +143,17 @@ class TdlibEngine(
             .put("offset", 0)
             .put("limit", 0)
             .put("synchronous", false))
+    }
+
+    fun deleteMessages(chatId: Long, messageIds: List<Long>) {
+        require(chatId != 0L) { "Chat Telegram tidak valid" }
+        val validIds = messageIds.filter { it != 0L }.distinct()
+        require(validIds.isNotEmpty()) { "Pilih setidaknya satu file" }
+        deleteMessageIds = validIds
+        deleteRequestId = send(JSONObject().put("@type", "deleteMessages")
+            .put("chat_id", chatId)
+            .put("message_ids", JSONArray(validIds))
+            .put("revoke", true))
     }
 
     fun uploadMedia(localPath: String, mimeType: String = "", caption: String = "") {
@@ -235,6 +249,20 @@ class TdlibEngine(
             return
         }
         when (updateType) {
+            "ok" -> {
+                if (update.optLong("@extra", -2L) == deleteRequestId) {
+                    listener.onMessagesDeleted(deleteMessageIds)
+                    deleteMessageIds = emptyList()
+                    deleteRequestId = -1
+                }
+            }
+            "updateDeleteMessages" -> {
+                if (update.optLong("chat_id") == savedMessagesChatId) {
+                    val ids = update.optJSONArray("message_ids") ?: JSONArray()
+                    val removed = (0 until ids.length()).map { ids.optLong(it) }
+                    if (removed.isNotEmpty()) listener.onMessagesDeleted(removed)
+                }
+            }
             "updateFile" -> {
                 val file = update.optJSONObject("file") ?: return
                 val local = file.optJSONObject("local")
