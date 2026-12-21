@@ -20,6 +20,7 @@ import com.shofyan173.tdse.telegram.TdlibEngine
 import com.shofyan173.tdse.transfer.TransferHistoryStore
 import com.shofyan173.tdse.transfer.TransferDirection
 import com.shofyan173.tdse.transfer.TransferState
+import com.shofyan173.tdse.transfer.TransferRecord
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,6 +84,8 @@ class MainActivity : FragmentActivity() {
     private lateinit var transferHistory: TransferHistoryStore
     private val downloadHistoryIds = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     @Volatile private var activeUploadHistoryId: Long = -1L
+    private var transferHistoryRecords by mutableStateOf(emptyList<TransferRecord>())
+    private fun refreshTransferHistory() { if (::transferHistory.isInitialized) transferHistoryRecords = transferHistory.recent(30) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,6 +93,7 @@ class MainActivity : FragmentActivity() {
         lockState = AppLockState(this)
         secretVault = SecretVault(this)
         transferHistory = TransferHistoryStore(this)
+        refreshTransferHistory()
         unlockedState = !lockState.enabled
         savedApiId = getSharedPreferences("tdse_connection", MODE_PRIVATE)
             .getInt("api_id", 0).takeIf { it > 0 }?.toString() ?: ""
@@ -109,6 +113,7 @@ class MainActivity : FragmentActivity() {
                 historyLoading = historyLoading,
                 downloadedPath = downloadedPath,
                 downloadedName = downloadedName,
+                transferHistoryRecords = transferHistoryRecords,
                 onLockChanged = { enabled ->
                     if (enabled) {
                         if (canAuthenticate()) {
@@ -234,6 +239,7 @@ class MainActivity : FragmentActivity() {
                         transferMessage = if (localPath != null) "Unduhan selesai" else "Transfer $percent%"
                         downloadHistoryIds[fileId]?.let { historyId ->
                             transferHistory.update(historyId, if (localPath != null) TransferState.COMPLETED else TransferState.RUNNING, downloaded, total)
+                            refreshTransferHistory()
                             if (localPath != null) downloadHistoryIds.remove(fileId)
                         }
                         if (localPath != null) {
@@ -255,6 +261,7 @@ class MainActivity : FragmentActivity() {
                             }
                             if (activeUploadHistoryId > 0L) {
                                 transferHistory.update(activeUploadHistoryId, TransferState.COMPLETED)
+                                refreshTransferHistory()
                                 activeUploadHistoryId = -1L
                             }
                             transferMessage = "Unggah selesai"
@@ -357,6 +364,7 @@ class MainActivity : FragmentActivity() {
                     val historyId = transferHistory.add(name, TransferDirection.UPLOAD, target.length())
                     activeUploadHistoryId = historyId
                     transferHistory.update(historyId, TransferState.RUNNING, 0L, target.length())
+                    runOnUiThread { refreshTransferHistory() }
                     engine?.uploadMedia(target.absolutePath, mimeType)
                         ?: error("Mesin Telegram belum siap")
                     runOnUiThread { transferMessage = "Mengunggah: $name" }
@@ -453,6 +461,7 @@ private fun TdseHome(
     historyLoading: Boolean,
     downloadedPath: String?,
     downloadedName: String,
+    transferHistoryRecords: List<TransferRecord>,
     onLockChanged: (Boolean) -> Unit,
     onUnlock: () -> Unit,
     onConnect: (String, String) -> Unit,
@@ -769,6 +778,13 @@ private fun TdseHome(
                         }
                     }
                     if (transferMessage.isNotBlank()) Text(transferMessage, style = MaterialTheme.typography.bodySmall)
+                    if (transferHistoryRecords.isNotEmpty()) {
+                        Text("Riwayat transfer", style = MaterialTheme.typography.titleSmall)
+                        transferHistoryRecords.take(8).forEach { record ->
+                            val percent = if (record.totalBytes > 0L) (record.transferredBytes * 100L / record.totalBytes).coerceIn(0L, 100L) else 0L
+                            Text("${if (record.direction == TransferDirection.UPLOAD) "Unggah" else "Unduh"} · ${record.fileName} · ${record.state.name} · $percent%", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     if (downloadedPath != null) {
                         Text("Unduhan siap: $downloadedName", style = MaterialTheme.typography.bodySmall)
                         Button(onClick = {
