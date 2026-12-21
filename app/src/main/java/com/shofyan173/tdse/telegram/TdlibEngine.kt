@@ -142,21 +142,69 @@ class TdlibEngine(
             .put("synchronous", false))
     }
 
-    fun uploadDocument(localPath: String, caption: String = "") {
+    fun uploadMedia(localPath: String, mimeType: String = "", caption: String = "") {
         require(savedMessagesChatId != 0L) { "Pesan Tersimpan belum siap" }
+        val inputFile = JSONObject().put("@type", "inputFileLocal").put("path", localPath)
         val formattedCaption = JSONObject()
             .put("@type", "formattedText")
             .put("text", caption)
             .put("entities", JSONArray())
-        val inputDocument = JSONObject()
-            .put("@type", "inputDocument")
-            .put("document", JSONObject().put("@type", "inputFileLocal").put("path", localPath))
-            .put("thumbnail", JSONObject.NULL)
-            .put("disable_content_type_detection", false)
-        val content = JSONObject()
-            .put("@type", "inputMessageDocument")
-            .put("document", inputDocument)
-            .put("caption", formattedCaption)
+        val extension = localPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val resolvedMime = mimeType.lowercase(Locale.ROOT)
+        val isImage = resolvedMime.startsWith("image/") ||
+            extension in setOf("jpg", "jpeg", "png", "webp")
+        val isVideo = resolvedMime.startsWith("video/") ||
+            extension in setOf("mp4", "m4v", "mov", "webm", "mkv", "3gp")
+        val content = when {
+            isImage && extension in setOf("jpg", "jpeg") -> {
+                val photo = JSONObject()
+                    .put("@type", "inputPhoto")
+                    .put("photo", inputFile)
+                    .put("thumbnail", JSONObject.NULL)
+                    .put("video", JSONObject.NULL)
+                    .put("added_sticker_file_ids", JSONArray())
+                    .put("width", 0)
+                    .put("height", 0)
+                JSONObject()
+                    .put("@type", "inputMessagePhoto")
+                    .put("photo", photo)
+                    .put("caption", formattedCaption)
+                    .put("show_caption_above_media", false)
+                    .put("self_destruct_type", JSONObject.NULL)
+                    .put("has_spoiler", false)
+            }
+            isVideo && extension in setOf("mp4", "m4v", "mov", "3gp") -> {
+                val video = JSONObject()
+                    .put("@type", "inputVideo")
+                    .put("video", inputFile)
+                    .put("thumbnail", JSONObject.NULL)
+                    .put("cover", JSONObject.NULL)
+                    .put("start_timestamp", 0)
+                    .put("added_sticker_file_ids", JSONArray())
+                    .put("duration", 0)
+                    .put("width", 0)
+                    .put("height", 0)
+                    .put("supports_streaming", true)
+                JSONObject()
+                    .put("@type", "inputMessageVideo")
+                    .put("video", video)
+                    .put("caption", formattedCaption)
+                    .put("show_caption_above_media", false)
+                    .put("self_destruct_type", JSONObject.NULL)
+                    .put("has_spoiler", false)
+            }
+            else -> {
+                val document = JSONObject()
+                    .put("@type", "inputDocument")
+                    .put("document", inputFile)
+                    .put("thumbnail", JSONObject.NULL)
+                    .put("disable_content_type_detection", false)
+                JSONObject()
+                    .put("@type", "inputMessageDocument")
+                    .put("document", document)
+                    .put("caption", formattedCaption)
+            }
+        }
         send(JSONObject().put("@type", "sendMessage")
             .put("chat_id", savedMessagesChatId)
             .put("topic_id", JSONObject.NULL)
