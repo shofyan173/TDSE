@@ -4,7 +4,7 @@ TDSE is a separate Android client project intended to provide a security-focused
 
 ## Current implementation status
 
-This repository is under active development. The basic Telegram login and Saved Messages file flow is implemented in code, but it has not yet passed a complete CI build and real-device validation, so it must not be treated as release-ready.
+This repository is under active development. A debug APK CI build has succeeded, and the app includes a basic Telegram login and Saved Messages file flow. Recent transfer-history changes still require CI verification and real-device testing. It is not release-ready.
 
 Implemented foundation:
 - Android/Kotlin application scaffold with Jetpack Compose.
