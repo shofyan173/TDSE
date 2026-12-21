@@ -765,6 +765,19 @@ private fun TdseHome(
                         Button(onClick = { saveDownload.launch(downloadedName) }, Modifier.fillMaxWidth()) {
                             Text("Simpan hasil unduhan ke perangkat")
                         }
+                        Button(onClick = {
+                            runCatching {
+                                val file = File(downloadedPath)
+                                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+                                val intent = Intent(Intent.ACTION_SEND).setType(mime)
+                                    .putExtra(Intent.EXTRA_STREAM, uri)
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                context.startActivity(Intent.createChooser(intent, "Bagikan file"))
+                            }.onFailure {
+                                android.widget.Toast.makeText(context, "File belum dapat dibagikan: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }, Modifier.fillMaxWidth()) { Text("Bagikan file") }
                     }
                     }
                 }
