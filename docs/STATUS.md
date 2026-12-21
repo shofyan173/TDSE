@@ -20,13 +20,16 @@ Last updated: 2026-12-21
 
 ## Blocking work before usable release
 
-1. Get the TDLib native build workflow to run successfully and verify the generated JNI library loads on real Android devices.
+1. Verify the latest CI build after transfer-history changes and verify the generated JNI library loads on real Android devices.
 2. Complete remaining authorization states including password recovery, QR/passkey, and device-confirmation flows.
 3. Add complete account/session lifecycle and sign-out that removes the local TDLib database only after explicit confirmation.
-4. Complete transfer queue progress, cancellation, retry/resume, background operation, and temporary upload cleanup.
+4. Complete transfer queue cancellation, retry/resume, reliable per-file progress, background operation, and temporary upload cleanup. A persistent metadata-only transfer ledger has been added, but its end-to-end behavior still needs validation.
 5. Add pagination and a full chat/folder browser beyond Saved Messages.
 6. Add unit/instrumentation tests and validate on supported Android versions.
 7. Produce a release-signed APK using a user-controlled signing key without sharing that key with maintainers.
+8. Add thumbnail retrieval and internal photo/video/PDF preview.
+9. Complete remaining Telegram authorization states and automatic Saved Messages synchronization.
+10. Add automated tests and perform a full security and dependency review.
 8. Run dependency/license checks and a security review.
 
 ## Release gate
