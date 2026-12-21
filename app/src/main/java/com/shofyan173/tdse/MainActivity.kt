@@ -487,19 +487,25 @@ private fun TdseHome(
                         }
                     }
 
-                    androidx.compose.material3.NavigationBar {
-                        androidx.compose.material3.NavigationBarItem(
-                            selected = selectedPage == 0, onClick = { selectedPage = 0 },
-                            icon = { androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null) },
-                            label = { Text("Transfer") })
-                        androidx.compose.material3.NavigationBarItem(
-                            selected = selectedPage == 1, onClick = { selectedPage = 1 },
-                            icon = { androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null) },
-                            label = { Text("File Manager") })
-                        androidx.compose.material3.NavigationBarItem(
-                            selected = selectedPage == 2, onClick = { selectedPage = 2 },
-                            icon = { androidx.compose.material3.Icon(Icons.Rounded.Security, contentDescription = null) },
-                            label = { Text("Pengaturan API") })
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.large
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(onClick = { selectedPage = 0 }, modifier = Modifier.weight(1f)) {
+                                Text("Transfer")
+                            }
+                            Button(onClick = { selectedPage = 1 }, modifier = Modifier.weight(1f)) {
+                                Text("File")
+                            }
+                            Button(onClick = { selectedPage = 2 }, modifier = Modifier.weight(1f)) {
+                                Text("API")
+                            }
+                        }
                     }
 
                     if (selectedPage == 2) {
