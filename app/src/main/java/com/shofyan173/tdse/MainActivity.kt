@@ -431,6 +431,8 @@ private fun TdseHome(
     onDownload: (RemoteFile) -> Unit
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
+    var selectedPage by remember { mutableIntStateOf(0) }
+    var fileSearch by remember { mutableStateOf("") }
     var apiId by remember(savedApiId) { mutableStateOf(savedApiId) }
     var apiHash by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -485,6 +487,22 @@ private fun TdseHome(
                         }
                     }
 
+                    androidx.compose.material3.NavigationBar {
+                        androidx.compose.material3.NavigationBarItem(
+                            selected = selectedPage == 0, onClick = { selectedPage = 0 },
+                            icon = { androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null) },
+                            label = { Text("Transfer") })
+                        androidx.compose.material3.NavigationBarItem(
+                            selected = selectedPage == 1, onClick = { selectedPage = 1 },
+                            icon = { androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null) },
+                            label = { Text("File Manager") })
+                        androidx.compose.material3.NavigationBarItem(
+                            selected = selectedPage == 2, onClick = { selectedPage = 2 },
+                            icon = { androidx.compose.material3.Icon(Icons.Rounded.Security, contentDescription = null) },
+                            label = { Text("Pengaturan API") })
+                    }
+
+                    if (selectedPage == 2) {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -555,7 +573,7 @@ private fun TdseHome(
                         }
                     }
 
-                    if (savedMessagesReady) {
+                    if (savedMessagesReady && selectedPage == 1) {
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -570,7 +588,7 @@ private fun TdseHome(
                                 )
                                 if (remoteFiles.isEmpty()) Text("Belum ada file pada riwayat yang dimuat.")
                                 LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(remoteFiles) { file ->
+                                    items(remoteFiles.filter { it.fileName.contains(fileSearch, ignoreCase = true) }) { file ->
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Column(Modifier.weight(1f)) {
                                                 Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
@@ -618,7 +636,16 @@ private fun TdseHome(
                         )
                     }
 
-                    Text("File perangkat", style = MaterialTheme.typography.titleMedium)
+                    }
+
+                    if (selectedPage == 1) {
+                    if (savedMessagesReady) {
+                        Text("Semua file di Saved Messages", style = MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it },
+                            label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                                        Text("File perangkat", style = MaterialTheme.typography.titleMedium)
+                    if (selectedPage == 0) {
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) {
                         androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
                         Text(" Pilih file dari perangkat")
@@ -635,6 +662,7 @@ private fun TdseHome(
                         Button(onClick = { saveDownload.launch(downloadedName) }, Modifier.fillMaxWidth()) {
                             Text("Simpan hasil unduhan ke perangkat")
                         }
+                    }
                     }
                 }
             }
