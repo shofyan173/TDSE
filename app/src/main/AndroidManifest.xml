@@ -7,6 +7,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
+        android:icon="@drawable/ic_launcher"
         android:label="TDSE"
         android:usesCleartextTraffic="false"
         android:supportsRtl="true"
