@@ -718,6 +718,19 @@ private fun TdseHome(
                     }
                     if (transferMessage.isNotBlank()) Text(transferMessage, style = MaterialTheme.typography.bodySmall)
                     if (downloadedPath != null) {
+                        Text("Unduhan siap: $downloadedName", style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = {
+                            runCatching {
+                                val file = File(downloadedPath)
+                                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+                                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                context.startActivity(intent)
+                            }.onFailure {
+                                android.widget.Toast.makeText(context, "Tidak ada aplikasi yang dapat membuka file ini: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }, Modifier.fillMaxWidth()) { Text("Pratinjau / Buka file") }
                         Button(onClick = { saveDownload.launch(downloadedName) }, Modifier.fillMaxWidth()) {
                             Text("Simpan hasil unduhan ke perangkat")
                         }
