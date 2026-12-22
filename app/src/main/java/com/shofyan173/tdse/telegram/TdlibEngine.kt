@@ -46,6 +46,7 @@ class TdlibEngine(
         fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean)
         fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
         fun onUploadCompleted(fileId: Int, localPath: String?)
+        fun onUploadFailed(localPath: String, message: String)
         fun onMessagesDeleted(messageIds: List<Long>)
         fun onError(message: String)
         fun onClosed()
@@ -68,6 +69,8 @@ class TdlibEngine(
     @Volatile private var historyRequestFromId: Long = 0
     @Volatile private var deleteRequestId: Long = -1
     @Volatile private var deleteMessageIds: List<Long> = emptyList()
+    private val uploadRequestPaths = java.util.concurrent.ConcurrentHashMap<Long, String>()
+    private val uploadFilePaths = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
@@ -218,13 +221,22 @@ class TdlibEngine(
                     .put("disable_content_type_detection", false))
                 .put("caption", formattedCaption)
         }
-        send(JSONObject().put("@type", "sendMessage")
+        val request = JSONObject().put("@type", "sendMessage")
             .put("chat_id", savedMessagesChatId)
             .put("topic_id", JSONObject.NULL)
             .put("reply_to", JSONObject.NULL)
             .put("options", JSONObject.NULL)
             .put("reply_markup", JSONObject.NULL)
-            .put("input_message_content", content))
+            .put("input_message_content", content)
+        val requestId = requestCounter.incrementAndGet()
+        uploadRequestPaths[requestId] = file.canonicalPath
+        request.put("@extra", requestId)
+        try {
+            JsonClient.send(clientId, request.toString())
+        } catch (error: Throwable) {
+            uploadRequestPaths.remove(requestId)
+            throw error
+        }
     }
 
     fun logOut() {
@@ -254,10 +266,31 @@ class TdlibEngine(
         }
         when (updateType) {
             "ok" -> {
+                uploadRequestPaths.remove(update.optLong("@extra", -2L))
                 if (update.optLong("@extra", -2L) == deleteRequestId) {
                     listener.onMessagesDeleted(deleteMessageIds)
                     deleteMessageIds = emptyList()
                     deleteRequestId = -1
+                }
+            }
+            "updateMessageSendFailed" -> {
+                val message = update.optJSONObject("message")
+                val path = message?.let { uploadPathFromMessage(it) }
+                    ?: uploadRequestPaths.remove(update.optLong("@extra", -2L))
+                if (!path.isNullOrBlank()) {
+                    uploadFilePaths.entries.removeIf { it.value == path }
+                    listener.onUploadFailed(path, update.optJSONObject("error")
+                        ?.optString("message", "Telegram gagal mengirim file")
+                        ?.take(300) ?: "Telegram gagal mengirim file")
+                }
+            }
+            "updateMessageSendSucceeded" -> {
+                val message = update.optJSONObject("message")
+                if (message != null) {
+                    val path = uploadPathFromMessage(message)
+                    val fileId = uploadFileIdFromMessage(message)
+                    if (!path.isNullOrBlank() && fileId > 0) uploadFilePaths[fileId] = path
+                    if (!path.isNullOrBlank()) uploadRequestPaths.entries.removeIf { it.value == path }
                 }
             }
             "updateDeleteMessages" -> {
@@ -281,8 +314,12 @@ class TdlibEngine(
                     file.optLong("size"),
                     localPath?.takeIf { local?.optBoolean("is_downloading_completed") == true }
                 )
+                if (uploading && !localPath.isNullOrBlank()) {
+                    uploadFilePaths[file.optInt("id")] = localPath
+                }
                 if (local?.optBoolean("is_uploading_completed") == true) {
                     listener.onUploadCompleted(file.optInt("id"), localPath)
+                    uploadFilePaths.remove(file.optInt("id"))
                 }
             }
             "messages" -> {
@@ -322,8 +359,61 @@ class TdlibEngine(
                     }
                 }
             }
-            "error" -> listener.onError(update.optString("message", "Permintaan Telegram gagal").take(300))
+            "error" -> {
+                val requestId = update.optLong("@extra", -2L)
+                val uploadPath = uploadRequestPaths.remove(requestId)
+                if (!uploadPath.isNullOrBlank()) {
+                    listener.onUploadFailed(uploadPath,
+                        update.optString("message", "Telegram menolak unggahan").take(300))
+                } else {
+                    listener.onError(update.optString("message", "Permintaan Telegram gagal").take(300))
+                }
+            }
         }
+    }
+
+
+    private fun uploadPathFromMessage(message: JSONObject): String? {
+        val content = message.optJSONObject("content") ?: return null
+        val type = content.optString("@type")
+        val media = when (type) {
+            "messageDocument" -> content.optJSONObject("document")
+            "messageVideo" -> content.optJSONObject("video")
+            "messagePhoto" -> {
+                val sizes = content.optJSONObject("photo")?.optJSONArray("sizes")
+                sizes?.optJSONObject((sizes.length() - 1).coerceAtLeast(0))
+            }
+            else -> null
+        } ?: return null
+        val field = when (type) {
+            "messageDocument" -> "document"
+            "messageVideo" -> "video"
+            "messagePhoto" -> "photo"
+            else -> return null
+        }
+        return media.optJSONObject(field)?.optJSONObject("local")
+            ?.optString("path")?.takeIf { it.isNotBlank() }
+    }
+
+    private fun uploadFileIdFromMessage(message: JSONObject): Int {
+        val content = message.optJSONObject("content") ?: return 0
+        val type = content.optString("@type")
+        val media = when (type) {
+            "messageDocument" -> content.optJSONObject("document")
+            "messageVideo" -> content.optJSONObject("video")
+            "messagePhoto" -> {
+                val sizes = content.optJSONObject("photo")?.optJSONArray("sizes")
+                sizes?.optJSONObject((sizes.length() - 1).coerceAtLeast(0))
+            }
+            else -> null
+        } ?: return 0
+        val field = when (type) {
+            "messageDocument" -> "document"
+            "messageVideo" -> "video"
+            "messagePhoto" -> "photo"
+            else -> return 0
+        }
+        return media.optJSONObject(field)?.optInt("id") ?: 0
     }
 
     private fun handleAuthorizationState(state: JSONObject) {
