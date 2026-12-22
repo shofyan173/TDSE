@@ -20,6 +20,7 @@ Last updated: 2026-12-22
 - Live insertion of newly received Saved Messages through TDLib message updates, plus a manual refresh action to re-read the newest 100 messages after reconnects.
 - Media metadata includes message date, caption, and thumbnail file IDs; available thumbnails are downloaded and rendered in File Manager.
 - Persistent local transfer-history ledger for uploads and downloads.
+- Failed uploads can be retried from the Transfer history while their temporary source file is still available; completed uploads release their temporary source and retry metadata.
 - Explicit logout; local TDLib session data and temporary uploads are removed after TDLib reports the session closed.
 - Backup disabled and extraction exclusions for secret preferences.
 - Thumbnail downloads are isolated from user download status and transfer history (commit `1050a60`).
@@ -32,7 +33,7 @@ Last updated: 2026-12-22
 
 1. Verify in-app video playback and full-resolution photo preview behavior with different Telegram media sizes, codecs, and large files on real devices.
 2. Validate thumbnail quality, caching, and request volume with a large Saved Messages history.
-3. Complete transfer queue controls (cancel where supported, retry, resume), robust per-file error handling, and background transfers.
+3. Complete transfer queue controls (cancel where supported, download retry/resume), robust per-file error handling, and background transfers. Upload retry is currently limited to failed items whose temporary source remains available in the current app session.
 4. Validate live Saved Messages updates and manual refresh against messages sent from the regular Telegram app, including reconnect and duplicate handling.
 5. Complete supported Telegram authorization recovery and QR/device-confirmation paths; do not expose unsupported passkey behavior as complete.
 6. Add unit/instrumentation tests and dependency/license/security checks.
@@ -44,7 +45,8 @@ Last updated: 2026-12-22
 - Commit `cfcaa1742b6b099df58941ca25c5f88f8a44e3c9` completed GitHub Actions run #50988226663 successfully and produced the debug APK artifact.
 - Commit `44a03acec2578b6d8805527758bc5f8d74092ad7` completed PR GitHub Actions run #190 successfully and produced a 35,187,236-byte debug APK artifact.
 - Commit `74971e844dddd9dffe7d79092d1bd163d1a67f26` completed PR GitHub Actions run #194 successfully and produced a 35,195,469-byte debug APK artifact (SHA-256 `666ef48359b7f2e98160161bc673a3fb6df3d90d610d4edd0c83e6a333cc3f93`). This validates the photo and video preview code compiles and packages; device playback remains unverified.
-- Commit `9a6e6665939008555f69fb3aede7e71a60753dc5` adds sampled bitmap decoding to limit preview memory use; its CI validation is pending.
+- Commit `9a6e6665939008555f69fb3aede7e71a60753dc5` adds sampled bitmap decoding to limit preview memory use; run #195 was cancelled before compilation.
+- Commit `754880fa21e921f42a96e1176a7132093d083a5d` adds retry for failed uploads when the temporary source file remains available; CI validation is pending.
 - Commit `2290e5f5114c43c9bb49753d2365d1f703d5d3f1` completed GitHub Actions run #185 successfully and produced the debug APK artifact.
 - CI success confirms compilation/package creation only; it does not replace runtime testing on an Android device.
 
