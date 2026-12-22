@@ -26,6 +26,7 @@ Last updated: 2026-12-22
 - A built-in paginated PDF preview using Android `PdfRenderer` is available for downloaded PDF files.
 - Full-resolution photo preview can be requested on demand from the photo entry in File Manager. The original Telegram photo file is downloaded through TDLib, excluded from the user transfer ledger, and shown in the in-app image dialog; thumbnails remain available for quick browsing.
 - On-demand in-app video preview is implemented for Telegram video, video-note, and animation entries. TDLib downloads the media first, then an Android `VideoView` dialog plays the local cached file with playback controls; preview downloads are excluded from the user transfer ledger.
+- Photo and thumbnail bitmap decoding now uses sampled dimensions and RGB_565 to reduce peak memory usage; cached originals remain unchanged.
 
 ## Remaining before release
 
@@ -42,8 +43,8 @@ Last updated: 2026-12-22
 
 - Commit `cfcaa1742b6b099df58941ca25c5f88f8a44e3c9` completed GitHub Actions run #50988226663 successfully and produced the debug APK artifact.
 - Commit `44a03acec2578b6d8805527758bc5f8d74092ad7` completed PR GitHub Actions run #190 successfully and produced a 35,187,236-byte debug APK artifact.
-- Commit `70ccf83912c557de02955f8210c87d4ba80e155b` adds on-demand full-resolution photo preview; its CI run was cancelled before compilation.
-- Commits `8eeca3653924dfd31f14175b05f7f88b1f44b375` and `4c878c1c85c84e231516b562c3dc619864414c90` add in-app video preview; CI validation is pending.
+- Commit `74971e844dddd9dffe7d79092d1bd163d1a67f26` completed PR GitHub Actions run #194 successfully and produced a 35,195,469-byte debug APK artifact (SHA-256 `666ef48359b7f2e98160161bc673a3fb6df3d90d610d4edd0c83e6a333cc3f93`). This validates the photo and video preview code compiles and packages; device playback remains unverified.
+- Commit `9a6e6665939008555f69fb3aede7e71a60753dc5` adds sampled bitmap decoding to limit preview memory use; its CI validation is pending.
 - Commit `2290e5f5114c43c9bb49753d2365d1f703d5d3f1` completed GitHub Actions run #185 successfully and produced the debug APK artifact.
 - CI success confirms compilation/package creation only; it does not replace runtime testing on an Android device.
 
