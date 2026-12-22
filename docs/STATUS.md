@@ -4,7 +4,7 @@
 
 TDSE is a Telegram Saved Messages file manager. Telegram Saved Messages is the source of truth for file contents; TDSE reads message metadata, retrieves thumbnails/previews on demand, and provides upload, download, search, sorting, sharing, and deletion controls. The local database is only an index/cache and transfer ledger. TDSE does not implement a separate cloud-storage backend.
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Implemented in the development branch
 
@@ -20,7 +20,8 @@ Last updated: 2026-12-22
 - Live insertion of newly received Saved Messages through TDLib message updates, plus a manual refresh action to re-read the newest 100 messages after reconnects.
 - Media metadata includes message date, caption, and thumbnail file IDs; available thumbnails are downloaded and rendered in File Manager.
 - Persistent local transfer-history ledger for uploads and downloads.
-- Failed uploads can be retried from the Transfer history while their temporary source file is still available; completed uploads release their temporary source and retry metadata. The retry action reuses the same history entry to avoid duplicate rows.
+- Failed uploads can be retried from Transfer history while their temporary source file remains available in the current app session; completed uploads release their temporary source and retry metadata. The retry action reuses the same history entry to avoid duplicate rows.
+- Failed downloads are correlated to their Telegram file ID, recorded as failed in transfer history, and can be retried using the same history entry. The remote file ID is now persisted in the local transfer database (schema migration v1 → v2), so retry references survive app restarts when the TDLib session/database remains intact. This restarts the download request; it is not byte-offset resume.
 - Explicit logout; local TDLib session data and temporary uploads are removed after TDLib reports the session closed.
 - Backup disabled and extraction exclusions for secret preferences.
 - Thumbnail downloads are isolated from user download status and transfer history (commit `1050a60`).
@@ -33,7 +34,7 @@ Last updated: 2026-12-22
 
 1. Verify in-app video playback and full-resolution photo preview behavior with different Telegram media sizes, codecs, and large files on real devices.
 2. Validate thumbnail quality, caching, and request volume with a large Saved Messages history.
-3. Complete transfer queue controls (cancel where supported, download retry/resume), robust per-file error handling, and background transfers. Upload retry is currently limited to failed items whose temporary source remains available in the current app session.
+3. Complete transfer queue controls (cancel where supported, true byte-offset resume where supported), robust per-file error handling, and background transfers. Upload retry is currently limited to failed items whose temporary source remains available in the current app session.
 4. Validate live Saved Messages updates and manual refresh against messages sent from the regular Telegram app, including reconnect and duplicate handling.
 5. Complete supported Telegram authorization recovery and QR/device-confirmation paths; do not expose unsupported passkey behavior as complete.
 6. Add unit/instrumentation tests and dependency/license/security checks.
@@ -53,3 +54,6 @@ Last updated: 2026-12-22
 ## Release gate
 
 A build is not considered ready until CI passes, Telegram login works end-to-end against a test account, file transfer is verified, app lock and relock behavior are tested on devices, and a signed release APK is produced.
+
+- Commit `1c02e60a26d11dc650d83a004080885fd3973a99` completed GitHub Actions run #206 successfully and produced debug APK artifact ID `17583304132` (35,206,863 bytes). This validates download failure reporting and in-session retry code at compile/package level.
+- Commits `f24c076df1b17ec011a80cbba1b1911885e119ba` and `669d44db71495ed68ed9bcae8e4173a973c18677` persist Telegram file IDs for download history and restore retry lookup after app restart. CI validation for these commits is pending.
