@@ -275,8 +275,10 @@ class TdlibEngine(
             }
             "updateMessageSendFailed" -> {
                 val message = update.optJSONObject("message")
+                val fileId = message?.let { uploadFileIdFromMessage(it) } ?: 0
                 val path = message?.let { uploadPathFromMessage(it) }
-                    ?: uploadRequestPaths.remove(update.optLong("@extra", -2L))
+                    ?: uploadFilePaths.remove(fileId)
+                    ?: uploadRequestPaths.values.firstOrNull()
                 if (!path.isNullOrBlank()) {
                     uploadFilePaths.entries.removeIf { it.value == path }
                     listener.onUploadFailed(path, update.optJSONObject("error")
@@ -338,6 +340,10 @@ class TdlibEngine(
                 }
             }
             "message" -> {
+                val requestId = update.optLong("@extra", -2L)
+                val pendingPath = uploadRequestPaths.remove(requestId)
+                val fileId = uploadFileIdFromMessage(update)
+                if (!pendingPath.isNullOrBlank() && fileId > 0) uploadFilePaths[fileId] = pendingPath
                 if (update.optLong("chat_id") == savedMessagesChatId && savedMessagesChatId != 0L) {
                     listener.onRemoteFiles(extractFiles(JSONArray().put(update)))
                 }
