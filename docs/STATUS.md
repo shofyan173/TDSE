@@ -20,7 +20,7 @@ Last updated: 2026-12-22
 - Live insertion of newly received Saved Messages through TDLib message updates, plus a manual refresh action to re-read the newest 100 messages after reconnects.
 - Media metadata includes message date, caption, and thumbnail file IDs; available thumbnails are downloaded and rendered in File Manager.
 - Persistent local transfer-history ledger for uploads and downloads.
-- Failed uploads can be retried from the Transfer history while their temporary source file is still available; completed uploads release their temporary source and retry metadata.
+- Failed uploads can be retried from the Transfer history while their temporary source file is still available; completed uploads release their temporary source and retry metadata. The retry action reuses the same history entry to avoid duplicate rows.
 - Explicit logout; local TDLib session data and temporary uploads are removed after TDLib reports the session closed.
 - Backup disabled and extraction exclusions for secret preferences.
 - Thumbnail downloads are isolated from user download status and transfer history (commit `1050a60`).
