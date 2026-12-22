@@ -862,6 +862,14 @@ private fun TdseHome(
                         }
                     }
                     if (downloadedPath != null) {
+                        var showPdfPreview by remember(downloadedPath) { mutableStateOf(false) }
+                        val isPdf = downloadedName.substringAfterLast('.', "").equals("pdf", ignoreCase = true)
+                        if (isPdf) {
+                            Button(onClick = { showPdfPreview = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Pratinjau PDF di TDSE")
+                            }
+                            if (showPdfPreview) PdfPreviewDialog(downloadedPath, onDismiss = { showPdfPreview = false })
+                        }
                         Text("Unduhan siap: $downloadedName", style = MaterialTheme.typography.bodySmall)
                         Button(onClick = {
                             runCatching {
@@ -892,6 +900,64 @@ private fun TdseHome(
                             }
                         }, Modifier.fillMaxWidth()) { Text("Bagikan file") }
                     }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun PdfPreviewDialog(path: String, onDismiss: () -> Unit) {
+    val renderer = remember(path) {
+        runCatching {
+            val descriptor = android.os.ParcelFileDescriptor.open(File(path), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            android.graphics.pdf.PdfRenderer(descriptor)
+        }.getOrNull()
+    }
+    androidx.compose.runtime.DisposableEffect(renderer) {
+        onDispose { runCatching { renderer?.close() } }
+    }
+    var pageIndex by remember(path) { mutableIntStateOf(0) }
+    val pageCount = renderer?.pageCount ?: 0
+    val pageBitmap = remember(renderer, pageIndex) {
+        if (renderer == null || pageCount == 0 || pageIndex !in 0 until pageCount) null
+        else runCatching {
+            renderer.openPage(pageIndex).use { page ->
+                val scale = minOf(1600f / page.height, 1200f / page.width, 2f)
+                val bitmap = android.graphics.Bitmap.createBitmap(
+                    (page.width * scale).toInt().coerceAtLeast(1),
+                    (page.height * scale).toInt().coerceAtLeast(1),
+                    android.graphics.Bitmap.Config.ARGB_8888
+                )
+                page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap.asImageBitmap()
+            }
+        }.getOrNull()
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Card {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Pratinjau PDF", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = onDismiss) { Text("Tutup") }
+                }
+                if (renderer == null) {
+                    Text("PDF tidak dapat dibuka. Pastikan file sudah selesai diunduh dan tidak rusak.")
+                } else if (pageCount == 0) {
+                    Text("PDF tidak memiliki halaman.")
+                } else {
+                    Text("Halaman ${pageIndex + 1} dari $pageCount", style = MaterialTheme.typography.bodySmall)
+                    if (pageBitmap != null) {
+                        Image(pageBitmap, contentDescription = "Halaman PDF ${pageIndex + 1}",
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp), contentScale = ContentScale.Fit)
+                    } else {
+                        Text("Halaman ini gagal dirender.")
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(enabled = pageIndex > 0, onClick = { pageIndex-- }) { Text("Sebelumnya") }
+                        TextButton(enabled = pageIndex < pageCount - 1, onClick = { pageIndex++ }) { Text("Berikutnya") }
                     }
                 }
             }
