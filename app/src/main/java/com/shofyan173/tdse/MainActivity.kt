@@ -188,7 +188,7 @@ class MainActivity : FragmentActivity() {
                 onDownload = { file ->
                     runCatching {
                         transferMessage = "Memulai unduhan: ${file.fileName}"
-                        val historyId = transferHistory.add(file.fileName, TransferDirection.DOWNLOAD, file.sizeBytes)
+                        val historyId = transferHistory.add(file.fileName, TransferDirection.DOWNLOAD, file.sizeBytes, remoteFileId = file.fileId)
                         downloadHistoryIds[file.fileId] = historyId
                         retryableDownloads[historyId] = file.fileId
                         transferHistory.update(historyId, TransferState.RUNNING, 0L, file.sizeBytes)
@@ -507,7 +507,7 @@ class MainActivity : FragmentActivity() {
 
     private fun retryDownload(record: TransferRecord) {
         if (record.direction != TransferDirection.DOWNLOAD || record.state != TransferState.FAILED) return
-        val fileId = retryableDownloads[record.id]
+        val fileId = retryableDownloads[record.id] ?: record.remoteFileId
         if (fileId == null) {
             errorMessage = "Referensi file Telegram tidak tersedia lagi. Buka File Manager dan mulai unduhan kembali."
             return
