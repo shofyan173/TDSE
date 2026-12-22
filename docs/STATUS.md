@@ -24,11 +24,12 @@ Last updated: 2026-12-22
 - Backup disabled and extraction exclusions for secret preferences.
 - Thumbnail downloads are isolated from user download status and transfer history (commit `1050a60`).
 - A built-in paginated PDF preview using Android `PdfRenderer` is available for downloaded PDF files.
-- Full-resolution photo preview can now be requested on demand from the photo entry in File Manager. The original Telegram photo file is downloaded through TDLib, excluded from the user transfer ledger, and shown in the in-app image dialog; thumbnails remain available for quick browsing.
+- Full-resolution photo preview can be requested on demand from the photo entry in File Manager. The original Telegram photo file is downloaded through TDLib, excluded from the user transfer ledger, and shown in the in-app image dialog; thumbnails remain available for quick browsing.
+- On-demand in-app video preview is implemented for Telegram video, video-note, and animation entries. TDLib downloads the media first, then an Android `VideoView` dialog plays the local cached file with playback controls; preview downloads are excluded from the user transfer ledger.
 
 ## Remaining before release
 
-1. Add in-app video playback and verify full-resolution photo preview behavior with different Telegram photo sizes and large images.
+1. Verify in-app video playback and full-resolution photo preview behavior with different Telegram media sizes, codecs, and large files on real devices.
 2. Validate thumbnail quality, caching, and request volume with a large Saved Messages history.
 3. Complete transfer queue controls (cancel where supported, retry, resume), robust per-file error handling, and background transfers.
 4. Validate live Saved Messages updates and manual refresh against messages sent from the regular Telegram app, including reconnect and duplicate handling.
@@ -41,7 +42,8 @@ Last updated: 2026-12-22
 
 - Commit `cfcaa1742b6b099df58941ca25c5f88f8a44e3c9` completed GitHub Actions run #50988226663 successfully and produced the debug APK artifact.
 - Commit `44a03acec2578b6d8805527758bc5f8d74092ad7` completed PR GitHub Actions run #190 successfully and produced a 35,187,236-byte debug APK artifact.
-- Commit `70ccf83912c557de02955f8210c87d4ba80e155b` adds on-demand full-resolution photo preview; its CI result is pending/not yet visible.
+- Commit `70ccf83912c557de02955f8210c87d4ba80e155b` adds on-demand full-resolution photo preview; its CI run was cancelled before compilation.
+- Commits `8eeca3653924dfd31f14175b05f7f88b1f44b375` and `4c878c1c85c84e231516b562c3dc619864414c90` add in-app video preview; CI validation is pending.
 - Commit `2290e5f5114c43c9bb49753d2365d1f703d5d3f1` completed GitHub Actions run #185 successfully and produced the debug APK artifact.
 - CI success confirms compilation/package creation only; it does not replace runtime testing on an Android device.
 
