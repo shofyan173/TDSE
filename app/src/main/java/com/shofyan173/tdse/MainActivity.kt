@@ -84,6 +84,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var transferHistory: TransferHistoryStore
     private val downloadHistoryIds = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val uploadHistoryByPath = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val thumbnailMessageByFileId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private var transferHistoryRecords by mutableStateOf(emptyList<TransferRecord>())
     private fun refreshTransferHistory() { if (::transferHistory.isInitialized) transferHistoryRecords = transferHistory.recent(30) }
 
@@ -222,6 +223,14 @@ class MainActivity : FragmentActivity() {
                         remoteFiles = (remoteFiles + files)
                             .distinctBy { it.messageId }
                             .sortedByDescending { it.messageId }
+                        files.forEach { file ->
+                            val thumbnailId = file.thumbnailFileId
+                            if (thumbnailId != null && file.thumbnailPath == null &&
+                                thumbnailMessageByFileId.putIfAbsent(thumbnailId, file.messageId) == null) {
+                                runCatching { engine?.downloadFile(thumbnailId) }
+                                    .onFailure { thumbnailMessageByFileId.remove(thumbnailId) }
+                            }
+                        }
                     }
                 }
                 override fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean) {
@@ -236,7 +245,14 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         val percent = if (total > 0) (downloaded * 100 / total).coerceIn(0, 100) else 0
-                        transferMessage = if (localPath != null) "Unduhan selesai" else "Transfer $percent%"
+                        val thumbnailMessageId = thumbnailMessageByFileId[fileId]
+                        if (localPath != null && thumbnailMessageId != null) {
+                            remoteFiles = remoteFiles.map { item ->
+                                if (item.messageId == thumbnailMessageId) item.copy(thumbnailPath = localPath) else item
+                            }
+                            thumbnailMessageByFileId.remove(fileId)
+                        }
+                        transferMessage = if (localPath != null && thumbnailMessageId == null) "Unduhan selesai" else if (thumbnailMessageId == null) "Transfer $percent%" else transferMessage
                         downloadHistoryIds[fileId]?.let { historyId ->
                             transferHistory.update(historyId, if (localPath != null) TransferState.COMPLETED else TransferState.RUNNING, downloaded, total)
                             refreshTransferHistory()
