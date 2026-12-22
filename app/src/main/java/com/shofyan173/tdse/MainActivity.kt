@@ -524,6 +524,7 @@ private fun TdseHome(
     var selectedMessageIds by remember { mutableStateOf(setOf<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var gridMode by remember { mutableStateOf(false) }
+    var previewImagePath by remember { mutableStateOf<String?>(null) }
     var apiId by remember(savedApiId) { mutableStateOf(savedApiId) }
     var apiHash by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -716,7 +717,7 @@ private fun TdseHome(
                                             pair.forEach { file ->
                                                 Card(Modifier.weight(1f)) {
                                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        TelegramThumbnail(file)
+                                                        TelegramThumbnail(file) { previewImagePath = file.thumbnailPath }
                                                         Text(file.fileName, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
                                                         if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                                         Text(android.text.format.Formatter.formatFileSize(context, file.sizeBytes), style = MaterialTheme.typography.bodySmall)
@@ -753,6 +754,35 @@ private fun TdseHome(
                             }
                         }
                     }
+                    if (previewImagePath != null) {
+                        val previewBitmap = remember(previewImagePath) {
+                            previewImagePath?.let { path ->
+                                runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                            }
+                        }
+                        androidx.compose.ui.window.Dialog(onDismissRequest = { previewImagePath = null }) {
+                            Card {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Pratinjau gambar", style = MaterialTheme.typography.titleMedium)
+                                        TextButton(onClick = { previewImagePath = null }) { Text("Tutup") }
+                                    }
+                                    if (previewBitmap != null) {
+                                        Image(
+                                            bitmap = previewBitmap,
+                                            contentDescription = "Pratinjau thumbnail Telegram",
+                                            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                                            contentScale = ContentScale.Fit
+                                        )
+                                    } else {
+                                        Text("Thumbnail tidak dapat dibaca. Unduh file untuk membuka gambar resolusi penuh.")
+                                    }
+                                    Text("Ini pratinjau thumbnail dari Telegram, bukan file resolusi penuh.", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+
                     if (showDeleteConfirm) {
                         val deleting = remoteFiles.filter { it.messageId in selectedMessageIds }
                         androidx.compose.material3.AlertDialog(
@@ -870,7 +900,7 @@ private fun TdseHome(
 }
 
 @Composable
-private fun TelegramThumbnail(file: RemoteFile) {
+private fun TelegramThumbnail(file: RemoteFile, onClick: () -> Unit = {}) {
     val bitmap = remember(file.thumbnailPath) {
         file.thumbnailPath?.let { path ->
             runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
@@ -880,12 +910,12 @@ private fun TelegramThumbnail(file: RemoteFile) {
         Image(
             bitmap = bitmap,
             contentDescription = "Thumbnail ${file.fileName}",
-            modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp).clickable(onClick = onClick),
             contentScale = ContentScale.Crop
         )
     } else {
         Surface(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp, max = 54.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp, max = 54.dp).clickable(onClick = onClick),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
             androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
