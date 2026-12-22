@@ -278,7 +278,6 @@ class TdlibEngine(
                 val fileId = message?.let { uploadFileIdFromMessage(it) } ?: 0
                 val path = message?.let { uploadPathFromMessage(it) }
                     ?: uploadFilePaths.remove(fileId)
-                    ?: uploadRequestPaths.values.firstOrNull()
                 if (!path.isNullOrBlank()) {
                     uploadFilePaths.entries.removeIf { it.value == path }
                     listener.onUploadFailed(path, update.optJSONObject("error")
