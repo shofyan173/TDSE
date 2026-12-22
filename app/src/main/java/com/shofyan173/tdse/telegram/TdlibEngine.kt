@@ -47,6 +47,7 @@ class TdlibEngine(
         fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
         fun onUploadCompleted(fileId: Int, localPath: String?)
         fun onUploadFailed(localPath: String, message: String)
+        fun onDownloadFailed(fileId: Int, message: String)
         fun onMessagesDeleted(messageIds: List<Long>)
         fun onError(message: String)
         fun onClosed()
@@ -71,6 +72,7 @@ class TdlibEngine(
     @Volatile private var deleteMessageIds: List<Long> = emptyList()
     private val uploadRequestPaths = java.util.concurrent.ConcurrentHashMap<Long, String>()
     private val uploadFilePaths = java.util.concurrent.ConcurrentHashMap<Int, String>()
+    private val downloadRequestFiles = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
@@ -144,12 +146,13 @@ class TdlibEngine(
     }
 
     fun downloadFile(fileId: Int) {
-        send(JSONObject().put("@type", "downloadFile")
+        val requestId = send(JSONObject().put("@type", "downloadFile")
             .put("file_id", fileId)
             .put("priority", 16)
             .put("offset", 0)
             .put("limit", 0)
             .put("synchronous", false))
+        downloadRequestFiles[requestId] = fileId
     }
 
     fun deleteMessages(chatId: Long, messageIds: List<Long>) {
@@ -367,11 +370,12 @@ class TdlibEngine(
             "error" -> {
                 val requestId = update.optLong("@extra", -2L)
                 val uploadPath = uploadRequestPaths.remove(requestId)
-                if (!uploadPath.isNullOrBlank()) {
-                    listener.onUploadFailed(uploadPath,
-                        update.optString("message", "Telegram menolak unggahan").take(300))
-                } else {
-                    listener.onError(update.optString("message", "Permintaan Telegram gagal").take(300))
+                val downloadFileId = downloadRequestFiles.remove(requestId)
+                val message = update.optString("message", "Permintaan Telegram gagal").take(300)
+                when {
+                    !uploadPath.isNullOrBlank() -> listener.onUploadFailed(uploadPath, message)
+                    downloadFileId != null -> listener.onDownloadFailed(downloadFileId, message)
+                    else -> listener.onError(message)
                 }
             }
         }
