@@ -146,6 +146,7 @@ class MainActivity : FragmentActivity() {
                     .onFailure { errorMessage = it.message ?: "Pendaftaran gagal" } },
                 onLogout = { logoutTelegram() },
                 onLoadMore = { loadMoreHistory() },
+                onRefresh = { refreshHistory() },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onDownload = { file ->
                     runCatching {
@@ -365,6 +366,15 @@ class MainActivity : FragmentActivity() {
             ?: run { historyLoading = false }
     }
 
+    // Re-read the newest Saved Messages page. TDLib updateNewMessage also keeps
+    // newly arriving messages live; this action repairs gaps after reconnects.
+    private fun refreshHistory() {
+        if (logoutRequested || historyLoading || savedMessagesChatId == 0L) return
+        historyLoading = true
+        engine?.requestChatHistory(savedMessagesChatId, 0L, 100)
+            ?: run { historyLoading = false }
+    }
+
     private fun uploadSelectedFiles(uris: List<Uri>) {
         if (logoutRequested) return
         if (savedMessagesChatId == 0L || uris.isEmpty()) {
@@ -501,6 +511,7 @@ private fun TdseHome(
     onRegister: (String, String) -> Unit,
     onLogout: () -> Unit,
     onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onDownload: (RemoteFile) -> Unit,
     onDelete: (List<RemoteFile>) -> Unit
@@ -734,8 +745,11 @@ private fun TdseHome(
                                     }
                                     androidx.compose.material3.HorizontalDivider()
                                 }
-                                if (historyLoading) Text("Sinkronisasi riwayat…", style = MaterialTheme.typography.bodySmall)
-                                if (historyHasMore) Button(onClick = onLoadMore, enabled = !historyLoading, modifier = Modifier.fillMaxWidth()) { Text("Muat file lebih lama") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(onClick = onRefresh, enabled = !historyLoading, modifier = Modifier.weight(1f)) { Text("Perbarui daftar") }
+                                    if (historyHasMore) Button(onClick = onLoadMore, enabled = !historyLoading, modifier = Modifier.weight(1f)) { Text("Muat lebih lama") }
+                                }
+                                if (historyLoading) Text("Memperbarui riwayat Telegram…", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
