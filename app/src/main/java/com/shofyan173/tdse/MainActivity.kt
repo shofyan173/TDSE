@@ -129,6 +129,7 @@ class MainActivity : FragmentActivity() {
                 transferHistoryRecords = transferHistoryRecords,
                 onRetryUpload = { record -> retryUpload(record) },
                 onRetryDownload = { record -> retryDownload(record) },
+                onCancelDownload = { record -> cancelDownload(record) },
                 onLockChanged = { enabled ->
                     if (enabled) {
                         if (canAuthenticate()) {
@@ -505,6 +506,20 @@ class MainActivity : FragmentActivity() {
         }.start()
     }
 
+    private fun cancelDownload(record: TransferRecord) {
+        if (record.direction != TransferDirection.DOWNLOAD || record.state != TransferState.RUNNING) return
+        val fileId = retryableDownloads[record.id] ?: record.remoteFileId
+        if (fileId == null) { errorMessage = "Referensi file Telegram tidak tersedia untuk membatalkan unduhan."; return }
+        runCatching {
+            engine?.cancelDownload(fileId) ?: error("Mesin Telegram belum siap")
+            downloadHistoryIds.remove(fileId)
+            retryableDownloads.remove(record.id)
+            transferHistory.update(record.id, TransferState.CANCELLED, record.transferredBytes, record.totalBytes, "Dibatalkan oleh pengguna")
+            refreshTransferHistory()
+            transferMessage = "Unduhan dibatalkan: " + record.fileName
+        }.onFailure { error -> errorMessage = error.message ?: "Tidak dapat membatalkan unduhan" }
+    }
+
     private fun retryDownload(record: TransferRecord) {
         if (record.direction != TransferDirection.DOWNLOAD || record.state != TransferState.FAILED) return
         val fileId = retryableDownloads[record.id] ?: record.remoteFileId
@@ -644,6 +659,7 @@ private fun TdseHome(
     transferHistoryRecords: List<TransferRecord>,
     onRetryUpload: (TransferRecord) -> Unit,
     onRetryDownload: (TransferRecord) -> Unit,
+    onCancelDownload: (TransferRecord) -> Unit,
     onLockChanged: (Boolean) -> Unit,
     onUnlock: () -> Unit,
     onConnect: (String, String) -> Unit,
@@ -1021,6 +1037,9 @@ private fun TdseHome(
                                     TextButton(onClick = { onRetryUpload(record) }) { Text("Coba lagi") }
                                 } else if (record.state == TransferState.FAILED && record.direction == TransferDirection.DOWNLOAD) {
                                     TextButton(onClick = { onRetryDownload(record) }) { Text("Coba lagi") }
+                                }
+                                else if (record.state == TransferState.RUNNING && record.direction == TransferDirection.DOWNLOAD) {
+                                    TextButton(onClick = { onCancelDownload(record) }) { Text("Batalkan") }
                                 }
                             }
                         }
