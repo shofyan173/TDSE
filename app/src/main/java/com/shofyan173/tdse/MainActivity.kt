@@ -820,7 +820,7 @@ private fun TdseHome(
                     if (previewImagePath != null) {
                         val previewBitmap = remember(previewImagePath) {
                             previewImagePath?.let { path ->
-                                runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                                runCatching { decodePreviewBitmap(path, 1600)?.asImageBitmap() }.getOrNull()
                             }
                         }
                         androidx.compose.ui.window.Dialog(onDismissRequest = { previewImagePath = null }) {
@@ -1069,7 +1069,7 @@ private fun VideoPreviewDialog(path: String, onDismiss: () -> Unit) {
 private fun TelegramThumbnail(file: RemoteFile, onClick: () -> Unit = {}) {
     val bitmap = remember(file.thumbnailPath) {
         file.thumbnailPath?.let { path ->
-            runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            runCatching { decodePreviewBitmap(path, 360)?.asImageBitmap() }.getOrNull()
         }
     }
     if (bitmap != null) {
@@ -1121,4 +1121,26 @@ private fun AuthEntry(
             Button(onClick = onSubmit) { Text(buttonText) }
         }
     }
+}
+
+
+/**
+ * Decode media previews with bounded dimensions to avoid allocating a full-resolution
+ * bitmap for a small on-screen preview. The original cached file remains untouched.
+ */
+private fun decodePreviewBitmap(path: String, maxDimension: Int): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxDimension * 2 ||
+        bounds.outHeight / sampleSize > maxDimension * 2) {
+        sampleSize *= 2
+    }
+    val options = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+    }
+    return android.graphics.BitmapFactory.decodeFile(path, options)
 }
