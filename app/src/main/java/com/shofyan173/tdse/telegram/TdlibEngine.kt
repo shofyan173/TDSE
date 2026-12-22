@@ -155,6 +155,14 @@ class TdlibEngine(
         downloadRequestFiles[requestId] = fileId
     }
 
+    fun cancelDownload(fileId: Int, onlyIfPending: Boolean = false) {
+        require(fileId > 0) { "ID file Telegram tidak valid" }
+        send(JSONObject().put("@type", "cancelDownloadFile")
+            .put("file_id", fileId)
+            .put("only_if_pending", onlyIfPending))
+        downloadRequestFiles.entries.removeIf { it.value == fileId }
+    }
+
     fun deleteMessages(chatId: Long, messageIds: List<Long>) {
         require(chatId != 0L) { "Chat Telegram tidak valid" }
         val validIds = messageIds.filter { it != 0L }.distinct()
