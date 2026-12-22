@@ -799,7 +799,7 @@ private fun TdseHome(
                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
                                             selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
                                         })
-                                        TelegramThumbnail(file) { if (file.mediaType == "messagePhoto") onPreviewPhoto(file) else previewImagePath = file.thumbnailPath }
+                                        TelegramThumbnail(file) { if (file.mediaType == "messagePhoto") onPreviewPhoto(file) else if (file.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")) onPreviewVideo(file) else previewImagePath = file.thumbnailPath }
                                         Column(Modifier.weight(1f)) {
                                             Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
                                             Text("${file.mediaType.removePrefix("message")} · ${android.text.format.Formatter.formatFileSize(context, file.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
