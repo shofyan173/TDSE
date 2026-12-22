@@ -24,7 +24,8 @@ data class RemoteFile(
     val mediaType: String,
     val thumbnailFileId: Int? = null,
     val dateUnix: Long = 0L,
-    val caption: String = ""
+    val caption: String = "",
+    val thumbnailPath: String? = null
 )
 
 /**
