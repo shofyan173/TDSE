@@ -90,6 +90,8 @@ class MainActivity : FragmentActivity() {
     private val thumbnailMessageByFileId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val photoPreviewFileIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     private var fullPhotoPreviewPath by mutableStateOf<String?>(null)
+    private val videoPreviewFileIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private var fullVideoPreviewPath by mutableStateOf<String?>(null)
     private var transferHistoryRecords by mutableStateOf(emptyList<TransferRecord>())
     private fun refreshTransferHistory() { if (::transferHistory.isInitialized) transferHistoryRecords = transferHistory.recent(30) }
 
@@ -116,6 +118,7 @@ class MainActivity : FragmentActivity() {
                 savedMessagesReady = savedMessagesChatId != 0L,
                 remoteFiles = remoteFiles,
                 fullPhotoPreviewPath = fullPhotoPreviewPath,
+                fullVideoPreviewPath = fullVideoPreviewPath,
                 historyHasMore = historyHasMore,
                 historyLoading = historyLoading,
                 downloadedPath = downloadedPath,
@@ -161,6 +164,20 @@ class MainActivity : FragmentActivity() {
                     }.onFailure {
                         photoPreviewFileIds.remove(file.fileId)
                         errorMessage = it.message ?: "Pratinjau foto gagal dimulai"
+                    }
+                },
+                onPreviewVideo = { file ->
+                    runCatching {
+                        require(file.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")) {
+                            "Pratinjau video tidak tersedia untuk jenis file ini."
+                        }
+                        videoPreviewFileIds.add(file.fileId)
+                        fullVideoPreviewPath = null
+                        transferMessage = "Mengambil video dari Telegram…"
+                        engine?.downloadFile(file.fileId) ?: error("Mesin Telegram belum siap")
+                    }.onFailure {
+                        videoPreviewFileIds.remove(file.fileId)
+                        errorMessage = it.message ?: "Pratinjau video gagal dimulai"
                     }
                 },
                 onDownload = { file ->
@@ -273,6 +290,16 @@ class MainActivity : FragmentActivity() {
                                     if (item.messageId == thumbnailMessageId) item.copy(thumbnailPath = localPath) else item
                                 }
                                 thumbnailMessageByFileId.remove(fileId)
+                            }
+                            return@runOnUiThread
+                        }
+                        if (videoPreviewFileIds.contains(fileId)) {
+                            if (localPath != null) {
+                                fullVideoPreviewPath = localPath
+                                videoPreviewFileIds.remove(fileId)
+                                transferMessage = "Video siap diputar"
+                            } else {
+                                transferMessage = "Mengunduh video untuk pratinjau: $percent%"
                             }
                             return@runOnUiThread
                         }
@@ -521,6 +548,7 @@ private fun TdseHome(
     savedMessagesReady: Boolean,
     remoteFiles: List<RemoteFile>,
     fullPhotoPreviewPath: String?,
+    fullVideoPreviewPath: String?,
     historyHasMore: Boolean,
     historyLoading: Boolean,
     downloadedPath: String?,
@@ -540,6 +568,7 @@ private fun TdseHome(
     onRefresh: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onPreviewPhoto: (RemoteFile) -> Unit,
+    onPreviewVideo: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
     onDelete: (List<RemoteFile>) -> Unit
 ) {
@@ -552,8 +581,12 @@ private fun TdseHome(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var gridMode by remember { mutableStateOf(false) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
+    var previewVideoPath by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(fullPhotoPreviewPath) {
         if (fullPhotoPreviewPath != null) previewImagePath = fullPhotoPreviewPath
+    }
+    LaunchedEffect(fullVideoPreviewPath) {
+        if (fullVideoPreviewPath != null) previewVideoPath = fullVideoPreviewPath
     }
     var apiId by remember(savedApiId) { mutableStateOf(savedApiId) }
     var apiHash by remember { mutableStateOf("") }
@@ -747,7 +780,7 @@ private fun TdseHome(
                                             pair.forEach { file ->
                                                 Card(Modifier.weight(1f)) {
                                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        TelegramThumbnail(file) { if (file.mediaType == "messagePhoto") onPreviewPhoto(file) else previewImagePath = file.thumbnailPath }
+                                                        TelegramThumbnail(file) { if (file.mediaType == "messagePhoto") onPreviewPhoto(file) else if (file.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")) onPreviewVideo(file) else previewImagePath = file.thumbnailPath }
                                                         Text(file.fileName, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
                                                         if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                                         Text(android.text.format.Formatter.formatFileSize(context, file.sizeBytes), style = MaterialTheme.typography.bodySmall)
@@ -811,6 +844,10 @@ private fun TdseHome(
                                 }
                             }
                         }
+                    }
+
+                    if (previewVideoPath != null) {
+                        VideoPreviewDialog(path = previewVideoPath!!, onDismiss = { previewVideoPath = null })
                     }
 
                     if (showDeleteConfirm) {
@@ -992,6 +1029,39 @@ private fun PdfPreviewDialog(path: String, onDismiss: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VideoPreviewDialog(path: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val videoView = remember(path) {
+        android.widget.VideoView(context).apply {
+            setVideoPath(path)
+            setMediaController(android.widget.MediaController(context).also { it.setAnchorView(this) })
+            setOnPreparedListener { player ->
+                player.isLooping = false
+                start()
+            }
+        }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Card {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Pratinjau video", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = onDismiss) { Text("Tutup") }
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { videoView },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 520.dp)
+                )
+                Text("Video diputar dari file cache lokal setelah diambil dari Telegram.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    DisposableEffect(videoView) {
+        onDispose { runCatching { videoView.stopPlayback() } }
     }
 }
 
