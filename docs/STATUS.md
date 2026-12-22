@@ -17,6 +17,7 @@ Last updated: 2026-12-22
 - Pinned official TDLib JSON-JNI Android build pipeline for ARM64 and ARMv7.
 - Phone, code, two-step-password, email verification, and optional registration authentication paths.
 - Saved Messages discovery, message metadata listing, pagination, search, media categories, sorting, grid/list display, multi-select deletion, download, Save As, and sharing.
+- Live insertion of newly received Saved Messages through TDLib message updates, plus a manual refresh action to re-read the newest 100 messages after reconnects.
 - Media metadata includes message date, caption, and thumbnail file IDs; available thumbnails are downloaded and rendered in File Manager.
 - Persistent local transfer-history ledger for uploads and downloads.
 - Explicit logout; local TDLib session data and temporary uploads are removed after TDLib reports the session closed.
@@ -28,7 +29,7 @@ Last updated: 2026-12-22
 1. Add true in-app photo, video, and PDF preview; current open action hands files to Android apps.
 2. Validate thumbnail quality, caching, and request volume with a large Saved Messages history.
 3. Complete transfer queue controls (cancel where supported, retry, resume), robust per-file error handling, and background transfers.
-4. Add incremental refresh so new files sent directly from Telegram appear without manual history pagination or reconnecting.
+4. Validate live Saved Messages updates and manual refresh against messages sent from the regular Telegram app, including reconnect and duplicate handling.
 5. Complete supported Telegram authorization recovery and QR/device-confirmation paths; do not expose unsupported passkey behavior as complete.
 6. Add unit/instrumentation tests and dependency/license/security checks.
 7. Validate TDLib JNI loading, login, upload/download/delete, app lock, and relock on real Android devices.
@@ -36,9 +37,8 @@ Last updated: 2026-12-22
 
 ## Current validation
 
-- Commit `1050a60d0e8a3d46d14429cda1cee3b53d7977ea` is the current development head.
-- GitHub Actions run #184 is building the debug APK; result is not yet available.
-- Earlier commit `97a9b8152a8a32fdaea90595d65dc8a002aee518` completed the Android debug build successfully.
+- Commit `735b814640a3b31f8033a997dbf464156d0edb73` adds a manual refresh action; GitHub Actions validation is pending.
+- Commit `2290e5f5114c43c9bb49753d2365d1f703d5d3f1` completed GitHub Actions run #185 successfully and produced the debug APK artifact.
 - CI success confirms compilation/package creation only; it does not replace runtime testing on an Android device.
 
 ## Release gate
