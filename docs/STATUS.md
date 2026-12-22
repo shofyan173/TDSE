@@ -21,7 +21,8 @@ Last updated: 2026-12-23
 - Media metadata includes message date, caption, and thumbnail file IDs; available thumbnails are downloaded and rendered in File Manager.
 - Persistent local transfer-history ledger for uploads and downloads.
 - Failed uploads can be retried from Transfer history while their temporary source file remains available in the current app session; completed uploads release their temporary source and retry metadata. The retry action reuses the same history entry to avoid duplicate rows.
-- Failed downloads are correlated to their Telegram file ID, recorded as failed in transfer history, and can be retried using the same history entry. The remote file ID is now persisted in the local transfer database (schema migration v1 → v2), so retry references survive app restarts when the TDLib session/database remains intact. This restarts the download request; it is not byte-offset resume.
+- Failed downloads are correlated to their Telegram file ID, recorded as failed in transfer history, and can be retried using the same history entry. The remote file ID is persisted in the local transfer database (schema migration v1 → v2), so retry references survive app restarts when the TDLib session/database remains intact. This restarts the download request; it is not byte-offset resume.
+- Active user-initiated downloads now expose a cancel action in Transfer history, wired to TDLib `cancelDownloadFile`. The action removes the app's active history mapping and marks the entry CANCELLED; runtime behavior still requires device testing.
 - Explicit logout; local TDLib session data and temporary uploads are removed after TDLib reports the session closed.
 - Backup disabled and extraction exclusions for secret preferences.
 - Thumbnail downloads are isolated from user download status and transfer history (commit `1050a60`).
@@ -57,3 +58,6 @@ A build is not considered ready until CI passes, Telegram login works end-to-end
 
 - Commit `1c02e60a26d11dc650d83a004080885fd3973a99` completed GitHub Actions run #206 successfully and produced debug APK artifact ID `17583304132` (35,206,863 bytes). This validates download failure reporting and in-session retry code at compile/package level.
 - Commits `f24c076df1b17ec011a80cbba1b1911885e119ba` and `669d44db71495ed68ed9bcae8e4173a973c18677` persist Telegram file IDs for download history and restore retry lookup after app restart. CI validation for these commits is pending.
+
+- Commit `ff3be94ab408aee4e9c8698e7578dffeb789c033` completed GitHub Actions run #209 successfully, validating the v1→v2 transfer database migration and persisted download retry references at compile/package level.
+- Commits `7ae8cd0fcf10bd5d20f618d7a659966b86f76af0` and `cc02430988e0d7c055287e17f6516f5dfb63ac13` add a TDLib download cancellation API and a Transfer history cancel control. CI validation is pending.
