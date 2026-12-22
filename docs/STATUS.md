@@ -1,5 +1,9 @@
 # Development status
 
+## Product principle
+
+TDSE is a Telegram Saved Messages file manager. Telegram Saved Messages is the source of truth for file contents; TDSE reads message metadata, retrieves thumbnails/previews on demand, and provides upload, download, search, sorting, sharing, and deletion controls. The local database is only an index/cache and transfer ledger. TDSE does not implement a separate cloud-storage backend.
+
 Last updated: 2026-12-21
 
 ## Completed in repository
@@ -14,6 +18,7 @@ Last updated: 2026-12-21
 - Pinned official TDLib JSON-JNI Android build pipeline for ARM64 and ARMv7.
 - Phone, code, two-step-password, email verification, and optional registration login UI and engine calls.
 - Saved Messages chat discovery and recent media metadata listing.
+- Media metadata now includes Telegram message date, caption, and thumbnail file IDs; File Manager requests available thumbnails and renders them in grid/list entries.
 - Document upload to Saved Messages, download requests, and Save As through Android's document picker.
 - Explicit logout confirmation; after TDLib reports the session closed, local Telegram directories, temporary uploads, and database key are removed.
 - Backup disabled and extraction exclusions for secret preferences.
