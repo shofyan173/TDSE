@@ -16,7 +16,8 @@ data class TransferRecord(
     val transferredBytes: Long,
     val totalBytes: Long,
     val updatedAt: Long,
-    val error: String?
+    val error: String?,
+    val remoteFileId: Int? = null
 )
 
 /**
@@ -24,7 +25,7 @@ data class TransferRecord(
  * contents, Telegram credentials, OTPs, or session material.
  */
 class TransferHistoryStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "tdse_transfer_history.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "tdse_transfer_history.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -36,18 +37,21 @@ class TransferHistoryStore(context: Context) :
                 transferred_bytes INTEGER NOT NULL DEFAULT 0,
                 total_bytes INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
-                error TEXT
+                error TEXT,
+                remote_file_id INTEGER
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX transfers_updated_idx ON transfers(updated_at DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Deliberately no destructive migration. Future schema changes must be versioned.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE transfers ADD COLUMN remote_file_id INTEGER")
+        }
     }
 
     @Synchronized
-    fun add(fileName: String, direction: TransferDirection, totalBytes: Long = 0L): Long {
+    fun add(fileName: String, direction: TransferDirection, totalBytes: Long = 0L, remoteFileId: Int? = null): Long {
         val values = ContentValues().apply {
             put("file_name", fileName.take(255))
             put("direction", direction.name)
@@ -55,8 +59,18 @@ class TransferHistoryStore(context: Context) :
             put("transferred_bytes", 0L)
             put("total_bytes", totalBytes.coerceAtLeast(0L))
             put("updated_at", System.currentTimeMillis())
+            if (remoteFileId != null && remoteFileId > 0) put("remote_file_id", remoteFileId)
         }
         return writableDatabase.insertOrThrow("transfers", null, values)
+    }
+
+    @Synchronized
+    fun updateRemoteFileId(id: Long, remoteFileId: Int?) {
+        val values = ContentValues().apply {
+            if (remoteFileId == null || remoteFileId <= 0) putNull("remote_file_id")
+            else put("remote_file_id", remoteFileId)
+        }
+        writableDatabase.update("transfers", values, "id = ?", arrayOf(id.toString()))
     }
 
     @Synchronized
@@ -88,7 +102,8 @@ class TransferHistoryStore(context: Context) :
                     transferredBytes = cursor.getLong(cursor.getColumnIndexOrThrow("transferred_bytes")),
                     totalBytes = cursor.getLong(cursor.getColumnIndexOrThrow("total_bytes")),
                     updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow("updated_at")),
-                    error = cursor.getString(cursor.getColumnIndexOrThrow("error"))
+                    error = cursor.getString(cursor.getColumnIndexOrThrow("error")),
+                    remoteFileId = cursor.getColumnIndex("remote_file_id").takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getInt(it) }
                 )
             }
         }
