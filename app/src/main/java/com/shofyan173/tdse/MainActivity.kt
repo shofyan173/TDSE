@@ -249,13 +249,18 @@ class MainActivity : FragmentActivity() {
                         if (generation != engineGeneration) return@runOnUiThread
                         val percent = if (total > 0) (downloaded * 100 / total).coerceIn(0, 100) else 0
                         val thumbnailMessageId = thumbnailMessageByFileId[fileId]
-                        if (localPath != null && thumbnailMessageId != null) {
-                            remoteFiles = remoteFiles.map { item ->
-                                if (item.messageId == thumbnailMessageId) item.copy(thumbnailPath = localPath) else item
+                        // Thumbnail downloads are cache work, not user-initiated transfers.
+                        // Keep them out of the download result panel and transfer history.
+                        if (thumbnailMessageId != null) {
+                            if (localPath != null) {
+                                remoteFiles = remoteFiles.map { item ->
+                                    if (item.messageId == thumbnailMessageId) item.copy(thumbnailPath = localPath) else item
+                                }
+                                thumbnailMessageByFileId.remove(fileId)
                             }
-                            thumbnailMessageByFileId.remove(fileId)
+                            return@runOnUiThread
                         }
-                        transferMessage = if (localPath != null && thumbnailMessageId == null) "Unduhan selesai" else if (thumbnailMessageId == null) "Transfer $percent%" else transferMessage
+                        transferMessage = if (localPath != null) "Unduhan selesai" else "Transfer $percent%"
                         downloadHistoryIds[fileId]?.let { historyId ->
                             transferHistory.update(historyId, if (localPath != null) TransferState.COMPLETED else TransferState.RUNNING, downloaded, total)
                             refreshTransferHistory()
