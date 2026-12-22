@@ -21,7 +21,10 @@ data class RemoteFile(
     val messageId: Long,
     val fileName: String,
     val sizeBytes: Long,
-    val mediaType: String
+    val mediaType: String,
+    val thumbnailFileId: Int? = null,
+    val dateUnix: Long = 0L,
+    val caption: String = ""
 )
 
 /**
@@ -385,12 +388,25 @@ class TdlibEngine(
                 "messageVideoNote" -> "Video-note.mp4"
                 else -> "Foto.jpg"
             }
+            val thumbnailFileId = when (contentType) {
+                "messagePhoto" -> {
+                    val sizes = content.optJSONObject("photo")?.optJSONArray("sizes")
+                    if (sizes != null && sizes.length() > 1) {
+                        sizes.optJSONObject(0)?.optJSONObject("photo")?.optInt("id")?.takeIf { it > 0 && it != fileId }
+                    } else null
+                }
+                else -> media.optJSONObject("thumbnail")?.optJSONObject("file")?.optInt("id")?.takeIf { it > 0 }
+            }
+            val caption = content.optJSONObject("caption")?.optString("text").orEmpty()
             result += RemoteFile(
                 fileId = fileId,
                 messageId = message.optLong("id"),
                 fileName = name,
                 sizeBytes = fileObject?.optLong("size") ?: 0L,
-                mediaType = contentType
+                mediaType = contentType,
+                thumbnailFileId = thumbnailFileId,
+                dateUnix = message.optLong("date"),
+                caption = caption
             )
         }
         return result
