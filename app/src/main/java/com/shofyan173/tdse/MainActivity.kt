@@ -53,6 +53,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -697,7 +700,9 @@ private fun TdseHome(
                                             pair.forEach { file ->
                                                 Card(Modifier.weight(1f)) {
                                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        TelegramThumbnail(file)
                                                         Text(file.fileName, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                                                        if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                                         Text(android.text.format.Formatter.formatFileSize(context, file.sizeBytes), style = MaterialTheme.typography.bodySmall)
                                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
                                                             selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
@@ -714,9 +719,11 @@ private fun TdseHome(
                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
                                             selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
                                         })
+                                        TelegramThumbnail(file)
                                         Column(Modifier.weight(1f)) {
                                             Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
                                             Text("${file.mediaType.removePrefix("message")} · ${android.text.format.Formatter.formatFileSize(context, file.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
+                                            if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                         }
                                         Button(onClick = { onDownload(file) }) { Text("Unduh") }
                                     }
@@ -838,6 +845,40 @@ private fun TdseHome(
                     }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelegramThumbnail(file: RemoteFile) {
+    val bitmap = remember(file.thumbnailPath) {
+        file.thumbnailPath?.let { path ->
+            runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = "Thumbnail ${file.fileName}",
+            modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp),
+            contentScale = ContentScale.Crop
+        )
+    } else {
+        Surface(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp, max = 54.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text(
+                    when (file.mediaType) {
+                        "messagePhoto" -> "FOTO"
+                        "messageVideo", "messageVideoNote", "messageAnimation" -> "VIDEO"
+                        "messageAudio", "messageVoiceNote" -> "AUDIO"
+                        else -> "FILE"
+                    },
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
         }
     }
