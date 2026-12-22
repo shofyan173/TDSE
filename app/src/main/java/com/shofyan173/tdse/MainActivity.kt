@@ -88,6 +88,8 @@ class MainActivity : FragmentActivity() {
     private val downloadHistoryIds = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val uploadHistoryByPath = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val thumbnailMessageByFileId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    private val photoPreviewFileIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private var fullPhotoPreviewPath by mutableStateOf<String?>(null)
     private var transferHistoryRecords by mutableStateOf(emptyList<TransferRecord>())
     private fun refreshTransferHistory() { if (::transferHistory.isInitialized) transferHistoryRecords = transferHistory.recent(30) }
 
@@ -113,6 +115,7 @@ class MainActivity : FragmentActivity() {
                 apiHashSaved = runCatching { !secretVault.get("telegram.api_hash").isNullOrBlank() }.getOrDefault(false),
                 savedMessagesReady = savedMessagesChatId != 0L,
                 remoteFiles = remoteFiles,
+                fullPhotoPreviewPath = fullPhotoPreviewPath,
                 historyHasMore = historyHasMore,
                 historyLoading = historyLoading,
                 downloadedPath = downloadedPath,
@@ -148,6 +151,18 @@ class MainActivity : FragmentActivity() {
                 onLoadMore = { loadMoreHistory() },
                 onRefresh = { refreshHistory() },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
+                onPreviewPhoto = { file ->
+                    runCatching {
+                        require(file.mediaType == "messagePhoto") { "Pratinjau penuh hanya tersedia untuk foto." }
+                        photoPreviewFileIds.add(file.fileId)
+                        fullPhotoPreviewPath = null
+                        transferMessage = "Mengambil foto resolusi penuh…"
+                        engine?.downloadFile(file.fileId) ?: error("Mesin Telegram belum siap")
+                    }.onFailure {
+                        photoPreviewFileIds.remove(file.fileId)
+                        errorMessage = it.message ?: "Pratinjau foto gagal dimulai"
+                    }
+                },
                 onDownload = { file ->
                     runCatching {
                         transferMessage = "Memulai unduhan: ${file.fileName}"
@@ -258,6 +273,16 @@ class MainActivity : FragmentActivity() {
                                     if (item.messageId == thumbnailMessageId) item.copy(thumbnailPath = localPath) else item
                                 }
                                 thumbnailMessageByFileId.remove(fileId)
+                            }
+                            return@runOnUiThread
+                        }
+                        if (photoPreviewFileIds.contains(fileId)) {
+                            if (localPath != null) {
+                                fullPhotoPreviewPath = localPath
+                                photoPreviewFileIds.remove(fileId)
+                                transferMessage = "Foto resolusi penuh siap dipratinjau"
+                            } else {
+                                transferMessage = "Mengunduh foto resolusi penuh: $percent%"
                             }
                             return@runOnUiThread
                         }
@@ -495,6 +520,7 @@ private fun TdseHome(
     apiHashSaved: Boolean,
     savedMessagesReady: Boolean,
     remoteFiles: List<RemoteFile>,
+    fullPhotoPreviewPath: String?,
     historyHasMore: Boolean,
     historyLoading: Boolean,
     downloadedPath: String?,
@@ -513,6 +539,7 @@ private fun TdseHome(
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
+    onPreviewPhoto: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
     onDelete: (List<RemoteFile>) -> Unit
 ) {
@@ -525,6 +552,9 @@ private fun TdseHome(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var gridMode by remember { mutableStateOf(false) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(fullPhotoPreviewPath) {
+        if (fullPhotoPreviewPath != null) previewImagePath = fullPhotoPreviewPath
+    }
     var apiId by remember(savedApiId) { mutableStateOf(savedApiId) }
     var apiHash by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -717,7 +747,7 @@ private fun TdseHome(
                                             pair.forEach { file ->
                                                 Card(Modifier.weight(1f)) {
                                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        TelegramThumbnail(file) { previewImagePath = file.thumbnailPath }
+                                                        TelegramThumbnail(file) { if (file.mediaType == "messagePhoto") onPreviewPhoto(file) else previewImagePath = file.thumbnailPath }
                                                         Text(file.fileName, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
                                                         if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                                         Text(android.text.format.Formatter.formatFileSize(context, file.sizeBytes), style = MaterialTheme.typography.bodySmall)
@@ -736,7 +766,7 @@ private fun TdseHome(
                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
                                             selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
                                         })
-                                        TelegramThumbnail(file)
+                                        TelegramThumbnail(file) { if (file.mediaType == "messagePhoto") onPreviewPhoto(file) else previewImagePath = file.thumbnailPath }
                                         Column(Modifier.weight(1f)) {
                                             Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
                                             Text("${file.mediaType.removePrefix("message")} · ${android.text.format.Formatter.formatFileSize(context, file.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
@@ -770,14 +800,14 @@ private fun TdseHome(
                                     if (previewBitmap != null) {
                                         Image(
                                             bitmap = previewBitmap,
-                                            contentDescription = "Pratinjau thumbnail Telegram",
+                                            contentDescription = "Pratinjau foto Telegram",
                                             modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
                                             contentScale = ContentScale.Fit
                                         )
                                     } else {
                                         Text("Thumbnail tidak dapat dibaca. Unduh file untuk membuka gambar resolusi penuh.")
                                     }
-                                    Text("Ini pratinjau thumbnail dari Telegram, bukan file resolusi penuh.", style = MaterialTheme.typography.bodySmall)
+                                    Text("Foto penuh diambil langsung dari Telegram dan disimpan di cache aplikasi.", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
