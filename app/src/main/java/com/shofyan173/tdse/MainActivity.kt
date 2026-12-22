@@ -87,6 +87,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var transferHistory: TransferHistoryStore
     private val downloadHistoryIds = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val uploadHistoryByPath = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val retryableUploads = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, String>>()
     private val thumbnailMessageByFileId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val photoPreviewFileIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     private var fullPhotoPreviewPath by mutableStateOf<String?>(null)
@@ -124,6 +125,7 @@ class MainActivity : FragmentActivity() {
                 downloadedPath = downloadedPath,
                 downloadedName = downloadedName,
                 transferHistoryRecords = transferHistoryRecords,
+                onRetryUpload = { record -> retryUpload(record) },
                 onLockChanged = { enabled ->
                     if (enabled) {
                         if (canAuthenticate()) {
@@ -337,6 +339,7 @@ class MainActivity : FragmentActivity() {
                                 uploaded.parentFile?.delete()
                             }
                             uploadHistoryByPath.remove(localPath)?.let { historyId ->
+                                retryableUploads.remove(historyId)
                                 transferHistory.update(historyId, TransferState.COMPLETED)
                                 refreshTransferHistory()
                             }
@@ -449,12 +452,12 @@ class MainActivity : FragmentActivity() {
                     val historyId = transferHistory.add(name, TransferDirection.UPLOAD, target.length())
                     transferHistory.update(historyId, TransferState.RUNNING, 0L, target.length())
                     uploadHistoryByPath[target.canonicalPath] = historyId
+                    retryableUploads[historyId] = target.canonicalPath to mimeType
                     runOnUiThread { refreshTransferHistory(); transferMessage = "Mengunggah: $name" }
                     try {
                         engine?.uploadMedia(target.absolutePath, mimeType)
                             ?: error("Mesin Telegram belum siap")
                     } catch (error: Throwable) {
-                        uploadHistoryByPath.remove(target.canonicalPath)
                         transferHistory.update(historyId, TransferState.FAILED, 0L, target.length(), error.message ?: "Unggah gagal")
                         runOnUiThread { refreshTransferHistory(); errorMessage = error.message ?: "Gagal mengunggah $name" }
                     }
@@ -463,6 +466,32 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }.start()
+    }
+
+    private fun retryUpload(record: TransferRecord) {
+        if (record.direction != TransferDirection.UPLOAD || record.state != TransferState.FAILED) return
+        val source = retryableUploads[record.id]
+        if (source == null) {
+            errorMessage = "File sumber unggahan tidak tersedia lagi. Pilih ulang file dari perangkat."
+            return
+        }
+        val file = File(source.first)
+        if (!file.isFile || file.length() <= 0L) {
+            retryableUploads.remove(record.id)
+            errorMessage = "File sementara sudah tidak tersedia. Pilih ulang file untuk mengunggah."
+            return
+        }
+        runCatching {
+            transferHistory.update(record.id, TransferState.RUNNING, 0L, file.length())
+            uploadHistoryByPath[source.first] = record.id
+            refreshTransferHistory()
+            transferMessage = "Mencoba ulang unggahan: ${record.fileName}"
+            engine?.uploadMedia(source.first, source.second) ?: error("Mesin Telegram belum siap")
+        }.onFailure { error ->
+            transferHistory.update(record.id, TransferState.FAILED, 0L, file.length(), error.message ?: "Unggah ulang gagal")
+            refreshTransferHistory()
+            errorMessage = error.message ?: "Unggah ulang gagal"
+        }
     }
 
     private fun queryDisplayName(uri: Uri): String {
@@ -554,6 +583,7 @@ private fun TdseHome(
     downloadedPath: String?,
     downloadedName: String,
     transferHistoryRecords: List<TransferRecord>,
+    onRetryUpload: (TransferRecord) -> Unit,
     onLockChanged: (Boolean) -> Unit,
     onUnlock: () -> Unit,
     onConnect: (String, String) -> Unit,
@@ -925,7 +955,12 @@ private fun TdseHome(
                         Text("Riwayat transfer", style = MaterialTheme.typography.titleSmall)
                         transferHistoryRecords.take(8).forEach { record ->
                             val percent = if (record.totalBytes > 0L) (record.transferredBytes * 100L / record.totalBytes).coerceIn(0L, 100L) else 0L
-                            Text("${if (record.direction == TransferDirection.UPLOAD) "Unggah" else "Unduh"} · ${record.fileName} · ${record.state.name} · $percent%", style = MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${if (record.direction == TransferDirection.UPLOAD) "Unggah" else "Unduh"} · ${record.fileName} · ${record.state.name} · $percent%", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                if (record.direction == TransferDirection.UPLOAD && record.state == TransferState.FAILED) {
+                                    TextButton(onClick = { onRetryUpload(record) }) { Text("Coba lagi") }
+                                }
+                            }
                         }
                     }
                     if (downloadedPath != null) {
