@@ -87,6 +87,7 @@ class MainActivity : FragmentActivity() {
     private var downloadedName by mutableStateOf("Unduhan")
     private lateinit var transferHistory: TransferHistoryStore
     private val downloadHistoryIds = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    private val retryableDownloads = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val uploadHistoryByPath = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val retryableUploads = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, String>>()
     private val thumbnailMessageByFileId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
@@ -127,6 +128,7 @@ class MainActivity : FragmentActivity() {
                 downloadedName = downloadedName,
                 transferHistoryRecords = transferHistoryRecords,
                 onRetryUpload = { record -> retryUpload(record) },
+                onRetryDownload = { record -> retryDownload(record) },
                 onLockChanged = { enabled ->
                     if (enabled) {
                         if (canAuthenticate()) {
@@ -188,6 +190,7 @@ class MainActivity : FragmentActivity() {
                         transferMessage = "Memulai unduhan: ${file.fileName}"
                         val historyId = transferHistory.add(file.fileName, TransferDirection.DOWNLOAD, file.sizeBytes)
                         downloadHistoryIds[file.fileId] = historyId
+                        retryableDownloads[historyId] = file.fileId
                         transferHistory.update(historyId, TransferState.RUNNING, 0L, file.sizeBytes)
                         engine?.downloadFile(file.fileId) ?: error("Mesin Telegram belum siap")
                     }.onFailure { errorMessage = it.message ?: "Unduhan gagal dimulai" }
@@ -320,12 +323,29 @@ class MainActivity : FragmentActivity() {
                         downloadHistoryIds[fileId]?.let { historyId ->
                             transferHistory.update(historyId, if (localPath != null) TransferState.COMPLETED else TransferState.RUNNING, downloaded, total)
                             refreshTransferHistory()
-                            if (localPath != null) downloadHistoryIds.remove(fileId)
+                            if (localPath != null) {
+                                downloadHistoryIds.remove(fileId)
+                                retryableDownloads.entries.removeIf { it.value == fileId }
+                            }
                         }
                         if (localPath != null) {
                             downloadedPath = localPath
                             downloadedName = remoteFiles.firstOrNull { it.fileId == fileId }?.fileName ?: File(localPath).name
                         }
+                    }
+                }
+                override fun onDownloadFailed(fileId: Int, message: String) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        val historyId = downloadHistoryIds.remove(fileId)
+                        if (historyId != null) {
+                            val record = transferHistory.recent(500).firstOrNull { it.id == historyId }
+                            transferHistory.update(historyId, TransferState.FAILED,
+                                record?.transferredBytes ?: 0L, record?.totalBytes ?: 0L, message)
+                            refreshTransferHistory()
+                        }
+                        errorMessage = "Unduhan gagal: $message"
+                        transferMessage = "Unduhan gagal"
                     }
                 }
                 override fun onUploadCompleted(fileId: Int, localPath: String?) {
@@ -485,6 +505,28 @@ class MainActivity : FragmentActivity() {
         }.start()
     }
 
+    private fun retryDownload(record: TransferRecord) {
+        if (record.direction != TransferDirection.DOWNLOAD || record.state != TransferState.FAILED) return
+        val fileId = retryableDownloads[record.id]
+        if (fileId == null) {
+            errorMessage = "Referensi file Telegram tidak tersedia lagi. Buka File Manager dan mulai unduhan kembali."
+            return
+        }
+        runCatching {
+            transferHistory.update(record.id, TransferState.RUNNING, record.transferredBytes, record.totalBytes)
+            downloadHistoryIds[fileId] = record.id
+            refreshTransferHistory()
+            transferMessage = "Mencoba ulang unduhan: ${record.fileName}"
+            engine?.downloadFile(fileId) ?: error("Mesin Telegram belum siap")
+        }.onFailure { error ->
+            downloadHistoryIds.remove(fileId)
+            transferHistory.update(record.id, TransferState.FAILED, record.transferredBytes,
+                record.totalBytes, error.message ?: "Unduhan ulang gagal")
+            refreshTransferHistory()
+            errorMessage = error.message ?: "Unduhan ulang gagal"
+        }
+    }
+
     private fun retryUpload(record: TransferRecord) {
         if (record.direction != TransferDirection.UPLOAD || record.state != TransferState.FAILED) return
         val source = retryableUploads[record.id]
@@ -601,6 +643,7 @@ private fun TdseHome(
     downloadedName: String,
     transferHistoryRecords: List<TransferRecord>,
     onRetryUpload: (TransferRecord) -> Unit,
+    onRetryDownload: (TransferRecord) -> Unit,
     onLockChanged: (Boolean) -> Unit,
     onUnlock: () -> Unit,
     onConnect: (String, String) -> Unit,
@@ -974,8 +1017,10 @@ private fun TdseHome(
                             val percent = if (record.totalBytes > 0L) (record.transferredBytes * 100L / record.totalBytes).coerceIn(0L, 100L) else 0L
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("${if (record.direction == TransferDirection.UPLOAD) "Unggah" else "Unduh"} · ${record.fileName} · ${record.state.name} · $percent%", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                if (record.direction == TransferDirection.UPLOAD && record.state == TransferState.FAILED) {
+                                if (record.state == TransferState.FAILED && record.direction == TransferDirection.UPLOAD) {
                                     TextButton(onClick = { onRetryUpload(record) }) { Text("Coba lagi") }
+                                } else if (record.state == TransferState.FAILED && record.direction == TransferDirection.DOWNLOAD) {
+                                    TextButton(onClick = { onRetryDownload(record) }) { Text("Coba lagi") }
                                 }
                             }
                         }
