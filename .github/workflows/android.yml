@@ -92,7 +92,22 @@ jobs:
           gradle-version: "8.9"
 
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: |
+          set -euo pipefail
+          # Maven Central may temporarily throttle CI with HTTP 429.
+          # Retry dependency resolution with a cool-down before failing the job.
+          for attempt in 1 2 3 4; do
+            if gradle --no-daemon --max-workers=2 assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "Gradle build failed after 4 attempts."
+              exit 1
+            fi
+            delay=$((attempt * 45))
+            echo "Gradle build attempt $attempt failed; retrying in $delay seconds."
+            sleep "$delay"
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
