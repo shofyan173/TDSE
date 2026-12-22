@@ -348,6 +348,22 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
+                override fun onUploadFailed(localPath: String, message: String) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
+                        val historyId = uploadHistoryByPath.remove(canonicalPath)
+                            ?: uploadHistoryByPath.remove(localPath)
+                        if (historyId != null) {
+                            val record = transferHistory.recent(500).firstOrNull { it.id == historyId }
+                            val total = record?.totalBytes ?: runCatching { File(localPath).length() }.getOrDefault(0L)
+                            transferHistory.update(historyId, TransferState.FAILED, 0L, total, message)
+                            refreshTransferHistory()
+                        }
+                        errorMessage = "Unggahan gagal: $message"
+                        transferMessage = "Unggahan gagal"
+                    }
+                }
                 override fun onMessagesDeleted(messageIds: List<Long>) {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
