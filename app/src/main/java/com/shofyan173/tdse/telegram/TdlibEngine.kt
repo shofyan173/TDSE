@@ -75,6 +75,7 @@ class TdlibEngine(
     private val uploadFilePaths = java.util.concurrent.ConcurrentHashMap<Int, String>()
     private val downloadRequestFiles = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val pendingChannelCreates = java.util.concurrent.ConcurrentHashMap<Long, (Long?, String?) -> Unit>()
+    private val pendingMessageTransfers = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     fun start() {
@@ -175,6 +176,44 @@ class TdlibEngine(
             .put("chat_id", chatId)
             .put("message_ids", JSONArray(validIds))
             .put("revoke", true))
+    }
+
+    fun transferMessages(fromChatId: Long, toChatId: Long, messageIds: List<Long>, move: Boolean, callback: (Boolean, String?) -> Unit) {
+        require(fromChatId != 0L && toChatId != 0L) { "Lokasi Telegram tidak valid" }
+        require(fromChatId != toChatId) { "Pilih folder tujuan yang berbeda" }
+        val ids = messageIds.filter { it > 0L }.distinct()
+        require(ids.isNotEmpty()) { "Pilih setidaknya satu file" }
+        val requestId = requestCounter.incrementAndGet()
+        pendingMessageTransfers[requestId] = { success, error ->
+            if (success && move) {
+                runCatching {
+                    send(JSONObject().put("@type", "deleteMessages")
+                        .put("chat_id", fromChatId)
+                        .put("message_ids", JSONArray(ids))
+                        .put("revoke", true))
+                }.onFailure { callback(false, it.message ?: "Salinan berhasil, tetapi file asal gagal dihapus") }
+                    .onSuccess { callback(true, null) }
+            } else callback(success, error)
+        }
+        val request = JSONObject()
+            .put("@type", "forwardMessages")
+            .put("chat_id", toChatId)
+            .put("from_chat_id", fromChatId)
+            .put("message_ids", JSONArray(ids))
+            .put("options", JSONObject()
+                .put("@type", "messageSendOptions")
+                .put("disable_notification", true)
+                .put("from_background", true)
+                .put("protect_content", false))
+            .put("send_copy", true)
+            .put("remove_caption", false)
+            .put("@extra", requestId)
+        try {
+            JsonClient.send(clientId, request.toString())
+        } catch (error: Throwable) {
+            pendingMessageTransfers.remove(requestId)
+            callback(false, error.message ?: "Operasi file gagal dimulai")
+        }
     }
 
     fun registerFolderChannels(chatIds: Collection<Long>) { folderChannelChatIds.addAll(chatIds.filter { it != 0L }) }
@@ -314,6 +353,11 @@ class TdlibEngine(
                     deleteRequestId = -1
                 }
             }
+            "error" -> {
+                val requestId = update.optLong("@extra", -2L)
+                pendingMessageTransfers.remove(requestId)?.invoke(false,
+                    update.optString("message", "Telegram menolak operasi file").take(300))
+            }
             "updateMessageSendFailed" -> {
                 val message = update.optJSONObject("message")
                 val fileId = message?.let { uploadFileIdFromMessage(it) } ?: 0
@@ -373,6 +417,12 @@ class TdlibEngine(
             }
             "messages" -> {
                 val messages = update.optJSONArray("messages")
+                val transferCallback = pendingMessageTransfers.remove(update.optLong("@extra", -2L))
+                if (transferCallback != null) {
+                    val copiedCount = messages?.length() ?: 0
+                    if (copiedCount > 0) transferCallback(true, null)
+                    else transferCallback(false, "Telegram tidak mengembalikan file hasil salin")
+                }
                 listener.onRemoteFiles(extractFiles(messages))
                 if (update.optLong("@extra", -2L) == historyRequestId) {
                     val count = messages?.length() ?: 0
