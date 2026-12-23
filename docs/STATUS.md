@@ -30,6 +30,18 @@ Last updated: 2026-12-23
 - On-demand full-resolution photo preview and video/video-note/animation preview, downloaded through TDLib and shown in-app; preview downloads are excluded from the user transfer ledger.
 - Photo and thumbnail bitmap decoding uses sampled dimensions and RGB_565 to reduce peak memory usage; cached originals remain unchanged.
 
+## Google Drive-style File Manager (development branch)
+
+- Folder cards, folder breadcrumb navigation, file search within the open Telegram chat, media-category filters, and grid/list layouts.
+- Sort files by date, name, or size.
+- File details dialog with type, size, message ID, date, caption, and current folder.
+- Multi-select files and perform bulk copy, move, or delete.
+- Copy and move use TDLib `forwardMessages` with `send_copy=true`; move removes the source message only after Telegram confirms the copied messages and accepts source deletion.
+- Rename is implemented as download → upload a renamed copy to the same Telegram chat → delete the original only after Telegram confirms the new message. If the new upload fails, the original remains.
+- Rename is a Telegram re-upload operation, not an in-place metadata edit; large files consume download and upload bandwidth and temporary app storage.
+- Folder-path mapping remains in app-private preferences and is not automatically synchronized between TDSE installations.
+- Search currently covers the open Telegram chat; it does not crawl every folder channel globally.
+
 ## Remaining before release
 
 1. Verify upload success cleanup, failed-upload retry after process restart, and interrupted-upload recovery on real devices.
