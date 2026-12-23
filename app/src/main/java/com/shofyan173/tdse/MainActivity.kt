@@ -246,7 +246,11 @@ class MainActivity : FragmentActivity() {
                 .replace('<', '_').replace('>', '_').replace('|', '_')
             require(clean.isNotBlank() && clean.length <= 180) { "Nama file harus 1–180 karakter." }
             val extension = file.fileName.substringAfterLast('.', "").takeIf { it.isNotBlank() }
-            val finalName = if (clean.substringAfterLast('.', "").isNotBlank()) clean else extension?.let { "$clean.$it" } ?: clean
+            val requestedExtension = clean.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+            require(extension == null || requestedExtension == null || requestedExtension.equals(extension, ignoreCase = true)) {
+                "Ekstensi file harus tetap .$extension."
+            }
+            val finalName = if (extension != null && requestedExtension == null) "$clean.$extension" else clean
             require(file.chatId != 0L && file.fileId > 0) { "Informasi file Telegram tidak lengkap." }
             pendingRenames[file.fileId] = file to finalName
             transferMessage = "Mengunduh file untuk mengganti nama: ${file.fileName}"
@@ -412,6 +416,8 @@ class MainActivity : FragmentActivity() {
                 override fun onDownloadFailed(fileId: Int, message: String) {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
+                        val renameRequest = pendingRenames.remove(fileId)
+                        if (renameRequest != null) errorMessage = "Ganti nama gagal: $message"
                         val historyId = downloadHistoryIds.remove(fileId)
                         if (historyId != null) {
                             val record = transferHistory.recent(500).firstOrNull { it.id == historyId }
@@ -466,6 +472,7 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
+                        renameOldByUploadPath.remove(canonicalPath)
                         val historyId = uploadHistoryByPath.remove(canonicalPath)
                             ?: uploadHistoryByPath.remove(localPath)
                         if (historyId != null) {
@@ -1229,7 +1236,10 @@ private fun TdseHome(
                                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
                                                             selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
                                                         })
-                                                        Button(onClick = { onDownload(file) }, modifier = Modifier.fillMaxWidth()) { Text("Unduh") }
+                                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                            TextButton(onClick = { detailFile = file }) { Text("Detail") }
+                                                            TextButton(onClick = { onDownload(file) }) { Text("Unduh") }
+                                                        }
                                                     }
                                                 }
                                             }
