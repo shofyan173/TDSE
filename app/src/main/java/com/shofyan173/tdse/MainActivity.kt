@@ -95,6 +95,8 @@ class MainActivity : FragmentActivity() {
     private val retryableDownloads = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val uploadHistoryByPath = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val retryableUploads = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, String>>()
+    private val pendingRenames = java.util.concurrent.ConcurrentHashMap<Int, Pair<RemoteFile, String>>()
+    private val renameOldByUploadPath = java.util.concurrent.ConcurrentHashMap<String, RemoteFile>()
     private val thumbnailMessageByFileId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val photoPreviewFileIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     private var fullPhotoPreviewPath by mutableStateOf<String?>(null)
@@ -126,6 +128,7 @@ class MainActivity : FragmentActivity() {
                 savedApiId = savedApiId,
                 apiHashSaved = runCatching { !secretVault.get("telegram.api_hash").isNullOrBlank() }.getOrDefault(false),
                 savedMessagesReady = savedMessagesChatId != 0L,
+                savedMessagesChatId = savedMessagesChatId,
                 remoteFiles = remoteFiles,
                 fullPhotoPreviewPath = fullPhotoPreviewPath,
                 fullVideoPreviewPath = fullVideoPreviewPath,
@@ -209,15 +212,49 @@ class MainActivity : FragmentActivity() {
                         engine?.downloadFile(file.fileId) ?: error("Mesin Telegram belum siap")
                     }.onFailure { errorMessage = it.message ?: "Unduhan gagal dimulai" }
                 },
+                onRenameFile = { file, newName -> beginRemoteRename(file, newName) },
                 onDelete = { files ->
                     runCatching {
                         engine?.deleteMessages(if (activeFolderChatId != 0L) activeFolderChatId else savedMessagesChatId, files.map { it.messageId })
                             ?: error("Mesin Telegram belum siap")
                         transferMessage = "Menghapus ${files.size} file dari ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}…"
                     }.onFailure { errorMessage = it.message ?: "Penghapusan gagal" }
+                },
+                onTransferFile = { files, destinationChatId, move ->
+                    runCatching {
+                        engine?.transferMessages(files.first().chatId, destinationChatId, files.map { it.messageId }, move) { success, message ->
+                            runOnUiThread {
+                                if (success) transferMessage = if (move) "File dipindahkan ke folder tujuan" else "File disalin ke folder tujuan"
+                                else errorMessage = message ?: "Operasi file gagal"
+                                if (success && move) {
+                                    remoteFiles = remoteFiles.filterNot { item -> files.any { it.messageId == item.messageId } }
+                                }
+                            }
+                        } ?: error("Mesin Telegram belum siap")
+                    }.onFailure { errorMessage = it.message ?: "Operasi file gagal" }
                 }
             )
         }
+    }
+
+    private fun beginRemoteRename(file: RemoteFile, requestedName: String) {
+        runCatching {
+            val clean = requestedName.trim()
+                .replace('/', '_').replace('\\', '_').replace(':', '_')
+                .replace('*', '_').replace('?', '_').replace('"', '_')
+                .replace('<', '_').replace('>', '_').replace('|', '_')
+            require(clean.isNotBlank() && clean.length <= 180) { "Nama file harus 1–180 karakter." }
+            val extension = file.fileName.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+            val requestedExtension = clean.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+            require(extension == null || requestedExtension == null || requestedExtension.equals(extension, ignoreCase = true)) {
+                "Ekstensi file harus tetap .$extension."
+            }
+            val finalName = if (extension != null && requestedExtension == null) "$clean.$extension" else clean
+            require(file.chatId != 0L && file.fileId > 0) { "Informasi file Telegram tidak lengkap." }
+            pendingRenames[file.fileId] = file to finalName
+            transferMessage = "Mengunduh file untuk mengganti nama: ${file.fileName}"
+            engine?.downloadFile(file.fileId) ?: error("Mesin Telegram belum siap")
+        }.onFailure { errorMessage = it.message ?: "Ganti nama gagal dimulai" }
     }
 
     private fun connectTelegram(apiIdText: String, apiHashText: String) {
@@ -305,6 +342,29 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         val percent = if (total > 0) (downloaded * 100 / total).coerceIn(0, 100) else 0
+                        val renameRequest = pendingRenames[fileId]
+                        if (renameRequest != null && localPath != null) {
+                            pendingRenames.remove(fileId)
+                            val (oldFile, newName) = renameRequest
+                            Thread {
+                                runCatching {
+                                    val folder = File(filesDir, "tdse_uploads/rename_${UUID.randomUUID()}").apply { mkdirs() }
+                                    val target = File(folder, newName)
+                                    File(localPath).inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                                    val canonical = target.canonicalPath
+                                    renameOldByUploadPath[canonical] = oldFile
+                                    val mime = android.webkit.MimeTypeMap.getSingleton()
+                                        .getMimeTypeFromExtension(target.extension.lowercase()) ?: "application/octet-stream"
+                                    engine?.uploadMedia(target.absolutePath, mime, oldFile.caption, oldFile.chatId)
+                                        ?: error("Mesin Telegram belum siap")
+                                    runOnUiThread { transferMessage = "Mengunggah nama file baru: $newName" }
+                                }.onFailure { error ->
+                                    renameOldByUploadPath.entries.removeIf { it.value.messageId == oldFile.messageId }
+                                    runOnUiThread { errorMessage = error.message ?: "Ganti nama file gagal" }
+                                }
+                            }.start()
+                            return@runOnUiThread
+                        }
                         val thumbnailMessageId = thumbnailMessageByFileId[fileId]
                         // Thumbnail downloads are cache work, not user-initiated transfers.
                         // Keep them out of the download result panel and transfer history.
@@ -355,6 +415,8 @@ class MainActivity : FragmentActivity() {
                 override fun onDownloadFailed(fileId: Int, message: String) {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
+                        val renameRequest = pendingRenames.remove(fileId)
+                        if (renameRequest != null) errorMessage = "Ganti nama gagal: $message"
                         val historyId = downloadHistoryIds.remove(fileId)
                         if (historyId != null) {
                             val record = transferHistory.recent(500).firstOrNull { it.id == historyId }
@@ -364,6 +426,20 @@ class MainActivity : FragmentActivity() {
                         }
                         errorMessage = "Unduhan gagal: $message"
                         transferMessage = "Unduhan gagal"
+                    }
+                }
+                override fun onUploadMessageSent(localPath: String, messageId: Long, chatId: Long) {
+                    runOnUiThread {
+                        val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
+                        val oldFile = renameOldByUploadPath.remove(canonicalPath) ?: return@runOnUiThread
+                        runCatching {
+                            engine?.deleteMessages(oldFile.chatId, listOf(oldFile.messageId)) { deleted, message ->
+                                runOnUiThread {
+                                    if (deleted) transferMessage = "Nama file berhasil diganti menjadi ${File(localPath).name}"
+                                    else errorMessage = "File baru terkirim, tetapi file lama belum terhapus: ${message ?: "alasan tidak diketahui"}"
+                                }
+                            } ?: error("Mesin Telegram belum siap")
+                        }.onFailure { errorMessage = it.message ?: "File baru terkirim, tetapi file lama gagal dihapus." }
                     }
                 }
                 override fun onUploadCompleted(fileId: Int, localPath: String?) {
@@ -398,6 +474,7 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
+                        renameOldByUploadPath.remove(canonicalPath)
                         val historyId = uploadHistoryByPath.remove(canonicalPath)
                             ?: uploadHistoryByPath.remove(localPath)
                         if (historyId != null) {
@@ -828,6 +905,7 @@ private fun TdseHome(
     savedApiId: String,
     apiHashSaved: Boolean,
     savedMessagesReady: Boolean,
+    savedMessagesChatId: Long,
     remoteFiles: List<RemoteFile>,
     fullPhotoPreviewPath: String?,
     fullVideoPreviewPath: String?,
@@ -861,7 +939,9 @@ private fun TdseHome(
     onPreviewPhoto: (RemoteFile) -> Unit,
     onPreviewVideo: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
-    onDelete: (List<RemoteFile>) -> Unit
+    onDelete: (List<RemoteFile>) -> Unit,
+    onTransferFile: (List<RemoteFile>, Long, Boolean) -> Unit,
+    onRenameFile: (RemoteFile, String) -> Unit
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
     var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
@@ -871,6 +951,12 @@ private fun TdseHome(
     var fileSearch by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("Semua") }
     var newestFirst by remember { mutableStateOf(true) }
+    var sortMode by remember { mutableStateOf("Terbaru") }
+    var detailFile by remember { mutableStateOf<RemoteFile?>(null) }
+    var pendingTransferFiles by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
+    var pendingMoveMode by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<RemoteFile?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var selectedMessageIds by remember { mutableStateOf(setOf<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var gridMode by remember { mutableStateOf(false) }
@@ -1043,10 +1129,27 @@ private fun TdseHome(
                                 OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Nama folder baru") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
                                 if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
-                                folderChannels.toSortedMap().forEach { (folder, chatId) ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(folder, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = { onOpenFolder(folder, chatId) }) { Text(if (activeFolderPath == folder) "Terbuka" else "Buka") }
+                                folderChannels.toSortedMap().toList().chunked(2).forEach { pair ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        pair.forEach { (folder, chatId) ->
+                                            Card(
+                                                modifier = Modifier.weight(1f).clickable { onOpenFolder(folder, chatId) },
+                                                colors = CardDefaults.cardColors(
+                                                    containerColor = if (activeFolderPath == folder) MaterialTheme.colorScheme.secondaryContainer
+                                                    else MaterialTheme.colorScheme.surfaceVariant
+                                                )
+                                            ) {
+                                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary)
+                                                    Text(folder.substringAfterLast('/'), maxLines = 1, style = MaterialTheme.typography.titleSmall)
+                                                    Text(folder, maxLines = 2, style = MaterialTheme.typography.labelSmall)
+                                                    Text(if (activeFolderPath == folder) "Sedang dibuka" else "Buka folder",
+                                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -1059,7 +1162,18 @@ private fun TdseHome(
                                     androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null)
                                     Text(if (activeFolderPath.isBlank()) "File Manager · Pesan Tersimpan" else "File Manager · $activeFolderPath", style = MaterialTheme.typography.titleMedium)
                                 }
-                                if (activeFolderPath.isNotBlank()) TextButton(onClick = onOpenSavedMessages) { Text("Kembali ke Pesan Tersimpan") }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = onOpenSavedMessages) { Text("Drive") }
+                                    if (activeFolderPath.isNotBlank()) {
+                                        activeFolderPath.split('/').fold("") { parent, segment ->
+                                            val path = if (parent.isBlank()) segment else "${parent}/${segment}"
+                                            Text("/", style = MaterialTheme.typography.bodySmall)
+                                            TextButton(onClick = { folderChannels[path]?.let { onOpenFolder(path, it) } }) { Text(segment) }
+                                            path
+                                        }
+                                    }
+                                }
+                                Text("Penyimpanan Telegram · ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}", style = MaterialTheme.typography.bodySmall)
                                 Text("Daftar ini membaca file langsung dari channel Telegram yang dipilih.", style = MaterialTheme.typography.bodySmall)
                                 if (activeFolderPath.isBlank()) Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1068,13 +1182,15 @@ private fun TdseHome(
                                         androidx.compose.material3.FilterChip(selected = categoryFilter == category, onClick = { categoryFilter = category }, label = { Text(category) })
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    TextButton(onClick = { newestFirst = !newestFirst }) { Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑") }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(onClick = { gridMode = !gridMode }) { Text(if (gridMode) "Tampilan list" else "Tampilan grid") }
-                                        Text("${remoteFiles.size} file")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Urutkan", style = MaterialTheme.typography.labelMedium)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        TextButton(onClick = { sortMode = when (sortMode) { "Terbaru" -> "Nama"; "Nama" -> "Ukuran"; else -> "Terbaru" } }) { Text(sortMode) }
+                                        TextButton(onClick = { newestFirst = !newestFirst }) { Text(if (newestFirst) "↓" else "↑") }
+                                        TextButton(onClick = { gridMode = !gridMode }) { Text(if (gridMode) "Daftar" else "Grid") }
                                     }
                                 }
+                                Text("${remoteFiles.size} file", style = MaterialTheme.typography.bodySmall)
                                 val visibleFiles = remoteFiles.filter { file ->
                                     val matchesName = file.fileName.contains(fileSearch, ignoreCase = true)
                                     val matchesCategory = when (categoryFilter) {
@@ -1085,11 +1201,26 @@ private fun TdseHome(
                                         else -> true
                                     }
                                     matchesName && matchesCategory
-                                }.let { list -> if (newestFirst) list.sortedByDescending { it.messageId } else list.sortedBy { it.messageId } }
+}.let { list ->
+                                    val ordered = when (sortMode) {
+                                        "Nama" -> list.sortedBy { it.fileName.lowercase() }
+                                        "Ukuran" -> list.sortedBy { it.sizeBytes }
+                                        else -> list.sortedBy { it.messageId }
+                                    }
+                                    if (newestFirst) ordered.reversed() else ordered
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton(onClick = {
+                                        selectedMessageIds = if (selectedMessageIds.size == visibleFiles.size) emptySet()
+                                        else visibleFiles.map { it.messageId }.toSet()
+                                    }) { Text(if (visibleFiles.isNotEmpty() && selectedMessageIds.size == visibleFiles.size) "Batalkan pilihan" else "Pilih semua") }
+                                    Text("${selectedMessageIds.size} dipilih", style = MaterialTheme.typography.bodySmall)
+                                }
                                 if (selectedMessageIds.isNotEmpty()) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${selectedMessageIds.size} dipilih")
-                                        TextButton(onClick = { showDeleteConfirm = true }) { Text("Hapus dari Telegram") }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = { pendingTransferFiles = visibleFiles.filter { it.messageId in selectedMessageIds }; pendingMoveMode = false }) { Text("Salin") }
+                                        TextButton(onClick = { pendingTransferFiles = visibleFiles.filter { it.messageId in selectedMessageIds }; pendingMoveMode = true }) { Text("Pindahkan") }
+                                        TextButton(onClick = { showDeleteConfirm = true }) { Text("Hapus") }
                                     }
                                 }
                                 if (visibleFiles.isEmpty()) Text("Tidak ada file yang cocok dengan filter.")
@@ -1107,7 +1238,10 @@ private fun TdseHome(
                                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
                                                             selectedMessageIds = if (checked) selectedMessageIds + file.messageId else selectedMessageIds - file.messageId
                                                         })
-                                                        Button(onClick = { onDownload(file) }, modifier = Modifier.fillMaxWidth()) { Text("Unduh") }
+                                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                            TextButton(onClick = { detailFile = file }) { Text("Detail") }
+                                                            TextButton(onClick = { onDownload(file) }) { Text("Unduh") }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1126,7 +1260,10 @@ private fun TdseHome(
                                             if (file.caption.isNotBlank()) Text("Folder: ${file.caption}", style = MaterialTheme.typography.labelSmall, maxLines = 2)
                                             if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                         }
-                                        Button(onClick = { onDownload(file) }) { Text("Unduh") }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            TextButton(onClick = { detailFile = file }) { Text("Detail") }
+                                            TextButton(onClick = { onDownload(file) }) { Text("Unduh") }
+                                        }
                                     }
                                     androidx.compose.material3.HorizontalDivider()
                                 }
@@ -1138,6 +1275,80 @@ private fun TdseHome(
                             }
                         }
                     }
+                    if (detailFile != null) {
+                        val file = detailFile!!
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { detailFile = null },
+                            title = { Text(file.fileName, maxLines = 2) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Jenis: ${file.mediaType.removePrefix("message")}")
+                                    Text("Ukuran: ${android.text.format.Formatter.formatFileSize(context, file.sizeBytes)}")
+                                    Text("ID pesan: ${file.messageId}")
+                                    if (file.dateUnix > 0L) Text("Tanggal: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L))}")
+                                    if (file.caption.isNotBlank()) Text("Keterangan: ${file.caption}")
+                                    Text("Lokasi: ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}")
+                                    TextButton(onClick = { pendingTransferFiles = listOf(file); pendingMoveMode = false; detailFile = null }) { Text("Salin ke folder…") }
+                                    TextButton(onClick = { pendingTransferFiles = listOf(file); pendingMoveMode = true; detailFile = null }) { Text("Pindahkan ke folder…") }
+                                    TextButton(onClick = { renameTarget = file; renameText = file.fileName; detailFile = null }) { Text("Ganti nama") }
+                                }
+                            },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = { onDownload(file); detailFile = null }) { Text("Unduh") } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { detailFile = null }) { Text("Tutup") } }
+                        )
+                    }
+
+                    if (renameTarget != null) {
+                        val file = renameTarget!!
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { renameTarget = null },
+                            title = { Text("Ganti nama file") },
+                            text = {
+                                OutlinedTextField(
+                                    value = renameText,
+                                    onValueChange = { renameText = it },
+                                    label = { Text("Nama file baru") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        onRenameFile(file, renameText)
+                                        renameTarget = null
+                                    },
+                                    enabled = renameText.isNotBlank() && renameText.trim() != file.fileName
+                                ) { Text("Ganti nama") }
+                            },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { renameTarget = null }) { Text("Batal") } }
+                        )
+                    }
+
+                    if (pendingTransferFiles.isNotEmpty()) {
+                        val sourceFiles = pendingTransferFiles
+                        val sourceFile = sourceFiles.first()
+                        androidx.compose.ui.window.Dialog(onDismissRequest = { pendingTransferFiles = emptyList() }) {
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(if (pendingMoveMode) "Pindahkan file ke…" else "Salin file ke…", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (sourceFiles.size == 1) "File: ${sourceFile.fileName}" else "${sourceFiles.size} file dipilih", style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = {
+                                        if (sourceFile.chatId != savedMessagesChatId) onTransferFile(sourceFiles, savedMessagesChatId, pendingMoveMode)
+                                        pendingTransferFiles = emptyList()
+                                    }, enabled = sourceFile.chatId != 0L && sourceFile.chatId != savedMessagesChatId) { Text("Pesan Tersimpan") }
+                                    folderChannels.toSortedMap().forEach { (path, chatId) ->
+                                        TextButton(onClick = {
+                                            if (sourceFile.chatId != chatId) onTransferFile(sourceFiles, chatId, pendingMoveMode)
+                                            pendingTransferFiles = emptyList()
+                                        }, modifier = Modifier.fillMaxWidth(), enabled = sourceFile.chatId != chatId) { Text(path) }
+                                    }
+                                    TextButton(onClick = { pendingTransferFiles = emptyList() }, modifier = Modifier.fillMaxWidth()) { Text("Batal") }
+                                }
+                            }
+                        }
+                    }
+
                     if (previewImagePath != null) {
                         val previewBitmap = remember(previewImagePath) {
                             previewImagePath?.let { path ->
