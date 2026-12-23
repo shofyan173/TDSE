@@ -223,7 +223,10 @@ class MainActivity : FragmentActivity() {
                             runOnUiThread {
                                 if (success) transferMessage = if (move) "File dipindahkan ke folder tujuan" else "File disalin ke folder tujuan"
                                 else errorMessage = message ?: "Operasi file gagal"
-                                if (success && move) remoteFiles = remoteFiles.filterNot { item -> files.any { it.messageId == item.messageId } }
+                                if (success && move) {
+                                    remoteFiles = remoteFiles.filterNot { item -> files.any { it.messageId == item.messageId } }
+                                    selectedMessageIds = emptySet()
+                                }
                             }
                         } ?: error("Mesin Telegram belum siap")
                     }.onFailure { errorMessage = it.message ?: "Operasi file gagal" }
@@ -1241,7 +1244,7 @@ private fun TdseHome(
                                     folderChannels.toSortedMap().forEach { (path, chatId) ->
                                         TextButton(onClick = {
                                             if (sourceFile.chatId != chatId) onTransferFile(sourceFiles, chatId, pendingMoveMode)
-                                            pendingTransferFile = null
+                                            pendingTransferFiles = emptyList()
                                         }, modifier = Modifier.fillMaxWidth(), enabled = sourceFile.chatId != chatId) { Text(path) }
                                     }
                                     TextButton(onClick = { pendingTransferFile = null }, modifier = Modifier.fillMaxWidth()) { Text("Batal") }
