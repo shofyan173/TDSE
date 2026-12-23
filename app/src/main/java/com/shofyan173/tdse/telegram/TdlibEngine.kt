@@ -25,7 +25,8 @@ data class RemoteFile(
     val thumbnailFileId: Int? = null,
     val dateUnix: Long = 0L,
     val caption: String = "",
-    val thumbnailPath: String? = null
+    val thumbnailPath: String? = null,
+    val chatId: Long = 0L
 )
 
 /**
@@ -74,6 +75,7 @@ class TdlibEngine(
     private val uploadFilePaths = java.util.concurrent.ConcurrentHashMap<Int, String>()
     private val downloadRequestFiles = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val pendingChannelCreates = java.util.concurrent.ConcurrentHashMap<Long, (Long?, String?) -> Unit>()
+    private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
@@ -174,6 +176,10 @@ class TdlibEngine(
             .put("message_ids", JSONArray(validIds))
             .put("revoke", true))
     }
+
+    fun registerFolderChannels(chatIds: Collection<Long>) { folderChannelChatIds.addAll(chatIds.filter { it != 0L }) }
+
+    private fun isStorageChat(chatId: Long): Boolean = chatId == savedMessagesChatId || folderChannelChatIds.contains(chatId)
 
     /** Create a private Telegram broadcast channel owned by the connected account. */
     fun createPrivateChannel(title: String, description: String = "Dikelola oleh TDSE", callback: (Long?, String?) -> Unit) {
@@ -331,14 +337,13 @@ class TdlibEngine(
                     // The initial sendMessage response/updateNewMessage can contain a
                     // temporary message whose media file ID is not ready yet. Publish
                     // the final, server-confirmed message so File Manager can index it.
-                    if (message.optLong("chat_id") == savedMessagesChatId &&
-                        savedMessagesChatId != 0L) {
+                    if (isStorageChat(message.optLong("chat_id"))) {
                         listener.onRemoteFiles(extractFiles(JSONArray().put(message)))
                     }
                 }
             }
             "updateDeleteMessages" -> {
-                if (update.optLong("chat_id") == savedMessagesChatId) {
+                if (isStorageChat(update.optLong("chat_id"))) {
                     val ids = update.optJSONArray("message_ids") ?: JSONArray()
                     val removed = (0 until ids.length()).map { ids.optLong(it) }
                     if (removed.isNotEmpty()) listener.onMessagesDeleted(removed)
@@ -377,7 +382,7 @@ class TdlibEngine(
             }
             "updateNewMessage" -> {
                 val message = update.optJSONObject("message")
-                if (message?.optLong("chat_id") == savedMessagesChatId && savedMessagesChatId != 0L) {
+                if (message != null && isStorageChat(message.optLong("chat_id"))) {
                     listener.onRemoteFiles(extractFiles(JSONArray().put(message)))
                 }
             }
@@ -386,7 +391,7 @@ class TdlibEngine(
                 val pendingPath = uploadRequestPaths.remove(requestId)
                 val fileId = uploadFileIdFromMessage(update)
                 if (!pendingPath.isNullOrBlank() && fileId > 0) uploadFilePaths[fileId] = pendingPath
-                if (update.optLong("chat_id") == savedMessagesChatId && savedMessagesChatId != 0L) {
+                if (isStorageChat(update.optLong("chat_id"))) {
                     listener.onRemoteFiles(extractFiles(JSONArray().put(update)))
                 }
             }
@@ -554,7 +559,8 @@ class TdlibEngine(
                 mediaType = contentType,
                 thumbnailFileId = thumbnailFileId,
                 dateUnix = message.optLong("date"),
-                caption = caption
+                caption = caption,
+                chatId = message.optLong("chat_id")
             )
         }
         return result
