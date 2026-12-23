@@ -175,8 +175,31 @@ class TdlibEngine(
             .put("revoke", true))
     }
 
-    fun uploadMedia(localPath: String, mimeType: String = "", caption: String = "") {
-        require(savedMessagesChatId != 0L) { "Pesan Tersimpan belum siap" }
+    /** Create a private Telegram broadcast channel owned by the connected account. */
+    fun createPrivateChannel(title: String, description: String = "Dikelola oleh TDSE", callback: (Long?, String?) -> Unit) {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty() && cleanTitle.length <= 128) { "Nama folder harus 1–128 karakter" }
+        val requestId = requestCounter.incrementAndGet()
+        pendingChannelCreates[requestId] = callback
+        val request = JSONObject()
+            .put("@type", "createNewSupergroupChat")
+            .put("title", cleanTitle)
+            .put("is_forum", false)
+            .put("is_channel", true)
+            .put("description", description.trim().take(255))
+            .put("location", JSONObject.NULL)
+            .put("message_auto_delete_time", 0)
+            .put("for_import", false)
+            .put("@extra", requestId)
+        try { JsonClient.send(clientId, request.toString()) }
+        catch (error: Throwable) {
+            pendingChannelCreates.remove(requestId)
+            callback(null, error.message ?: "Gagal membuat channel Telegram")
+        }
+    }
+
+    fun uploadMedia(localPath: String, mimeType: String = "", caption: String = "", targetChatId: Long = savedMessagesChatId) {
+        require(targetChatId != 0L) { "Channel Telegram belum siap" }
         val file = java.io.File(localPath)
         require(file.isFile && file.length() > 0L) { "File unggahan kosong atau tidak ditemukan" }
         val inputFile = JSONObject().put("@type", "inputFileLocal").put("path", localPath)
@@ -376,6 +399,12 @@ class TdlibEngine(
                 }
             }
             "chat" -> {
+                val createCallback = pendingChannelCreates.remove(update.optLong("@extra", -2L))
+                if (createCallback != null) {
+                    val createdChatId = update.optLong("id")
+                    if (createdChatId != 0L) createCallback(createdChatId, null)
+                    else createCallback(null, "Telegram tidak mengembalikan ID channel")
+                }
                 if (update.optLong("@extra", -2L) == getChatRequestId) {
                     savedMessagesChatId = update.optLong("id")
                     if (savedMessagesChatId != 0L) {
@@ -391,6 +420,7 @@ class TdlibEngine(
                 val channelCallback = pendingChannelCreates.remove(requestId)
                 val message = update.optString("message", "Permintaan Telegram gagal").take(300)
                 when {
+                    channelCallback != null -> channelCallback(null, message)
                     !uploadPath.isNullOrBlank() -> listener.onUploadFailed(uploadPath, message)
                     downloadFileId != null -> listener.onDownloadFailed(downloadFileId, message)
                     else -> listener.onError(message)
