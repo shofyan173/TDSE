@@ -213,7 +213,7 @@ class MainActivity : FragmentActivity() {
                     runCatching {
                         engine?.deleteMessages(if (activeFolderChatId != 0L) activeFolderChatId else savedMessagesChatId, files.map { it.messageId })
                             ?: error("Mesin Telegram belum siap")
-                        transferMessage = "Menghapus ${files.size} file dari Pesan Tersimpan…"
+                        transferMessage = "Menghapus ${files.size} file dari ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}…"
                     }.onFailure { errorMessage = it.message ?: "Penghapusan gagal" }
                 }
             )
@@ -415,7 +415,7 @@ class MainActivity : FragmentActivity() {
                         if (generation != engineGeneration) return@runOnUiThread
                         val removed = messageIds.toSet()
                         remoteFiles = remoteFiles.filterNot { it.messageId in removed }
-                        transferMessage = "${removed.size} file dihapus dari Pesan Tersimpan"
+                        transferMessage = "${removed.size} file dihapus dari ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}"
                     }
                 }
                 override fun onError(message: String) {
@@ -442,6 +442,8 @@ class MainActivity : FragmentActivity() {
                             logoutRequested = false
                             engine = null
                             savedMessagesChatId = 0L
+                            activeFolderChatId = 0L
+                            activeFolderPath = ""
                             remoteFiles = emptyList()
                             historyOldestMessageId = 0L
                             historyHasMore = false
@@ -1058,7 +1060,7 @@ private fun TdseHome(
                                 }
                                 if (activeFolderPath.isNotBlank()) TextButton(onClick = onOpenSavedMessages) { Text("Kembali ke Pesan Tersimpan") }
                                 Text("Daftar ini membaca file langsung dari channel Telegram yang dipilih.", style = MaterialTheme.typography.bodySmall)
-                                Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                if (activeFolderPath.isBlank()) Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("Semua", "Foto", "Video", "Dokumen", "Audio").forEach { category ->
