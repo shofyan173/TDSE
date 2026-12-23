@@ -1,0 +1,10 @@
+.gradle/
+.idea/
+local.properties
+**/build/
+*.iml
+*.jks
+*.keystore
+keystore.properties
+app/src/main/jniLibs/
+app/src/main/java/org/drinkless/tdlib/JsonClient.java

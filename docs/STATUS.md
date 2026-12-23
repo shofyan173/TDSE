@@ -1,0 +1,60 @@
+# Development status
+
+## Product principle
+
+TDSE is a Telegram Saved Messages file manager. Telegram Saved Messages is the source of truth for file contents; TDSE reads message metadata, retrieves thumbnails/previews on demand, and provides upload, download, search, sorting, sharing, and deletion controls. The local database is only an index/cache and transfer ledger. TDSE does not implement a separate cloud-storage backend.
+
+Last updated: 2026-12-23
+
+## Implemented in the development branch
+
+- Android Gradle project and GitHub Actions debug build workflow.
+- Compose application shell with Transfer, File Manager, and API Settings pages.
+- Separate package identity: `com.shofyan173.tdse`.
+- AES-GCM vault for Telegram API hash and TDLib database key; secret names are authenticated as AAD.
+- `FLAG_SECURE` window protection and biometric/device-credential app lock.
+- Local document picker and upload to Telegram Saved Messages.
+- Pinned official TDLib JSON-JNI Android build pipeline for ARM64 and ARMv7.
+- Phone, code, two-step-password, email verification, and optional registration authentication paths.
+- Saved Messages discovery, message metadata listing, pagination, search, media categories, sorting, grid/list display, multi-select deletion, download, Save As, and sharing.
+- Live insertion of newly received Saved Messages through TDLib message updates, plus a manual refresh action to re-read the newest 100 messages after reconnects.
+- Media metadata includes message date, caption, and thumbnail file IDs; available thumbnails are downloaded and rendered in File Manager.
+- Persistent local transfer-history ledger for uploads and downloads.
+- Failed uploads can be retried across app-process restarts. The source copy is held in app-private `filesDir/tdse_uploads`; its path and MIME type are persisted in transfer-history schema v3. On startup, interrupted RUNNING uploads with an intact source are changed to FAILED and made retryable. A successful upload clears retry metadata and removes its private source copy. This survives process restarts and app updates, but not app uninstall or user-data clearing.
+- Failed downloads are correlated to their Telegram file ID, recorded as FAILED in transfer history, and can be retried using the same history entry. The remote file ID is persisted in local schema v2; retry restarts the download request and is not byte-offset resume.
+- Active user-initiated downloads expose a cancel action wired to TDLib `cancelDownloadFile`. Runtime behavior still requires device testing.
+- Explicit logout; local TDLib session data and temporary uploads are removed after TDLib reports the session closed.
+- Backup disabled and extraction exclusions for secret preferences.
+- Thumbnail downloads are isolated from user download status and transfer history.
+- Built-in paginated PDF preview using Android `PdfRenderer`.
+- On-demand full-resolution photo preview and video/video-note/animation preview, downloaded through TDLib and shown in-app; preview downloads are excluded from the user transfer ledger.
+- Photo and thumbnail bitmap decoding uses sampled dimensions and RGB_565 to reduce peak memory usage; cached originals remain unchanged.
+
+## Remaining before release
+
+1. Verify upload success cleanup, failed-upload retry after process restart, and interrupted-upload recovery on real devices.
+2. Verify download cancellation/retry and database migrations with a Telegram test account.
+3. Complete transfer queue scheduling/concurrency limits, true byte-offset resume where supported, background transfers, and queue-wide cancellation/reordering.
+4. Validate live Saved Messages updates and manual refresh against messages sent from the regular Telegram app, including reconnect and duplicate handling.
+5. Test photo/video/PDF previews with different media sizes, codecs, large files, and low-memory devices.
+6. Complete supported Telegram authorization recovery and QR/device-confirmation paths; do not expose unsupported passkey behavior as complete.
+7. Add unit/instrumentation tests and dependency/license/security checks.
+8. Validate TDLib JNI loading, login, upload/download/delete, app lock, and relock on real Android devices.
+9. Produce a release-signed APK using a user-controlled signing key stored only in GitHub Actions secrets.
+
+## Current validation
+
+- Latest branch head before this change: `263815ac33a6e8620d12c5d8c4262b5168003af5`.
+- GitHub Actions PR run #215 passed for that exact commit: [run #215](https://github.com/shofyan173/TDSE/actions/runs/51207380246).
+- Run #215 produced debug artifact `TDSE-debug-apk`, 35,209,207 bytes, SHA-256 `8580a019f2d93d496f27870c60d97af73b9423f75f638f2216dec3f72ccbf21b`. The artifact is temporary and expires 2027-01-06.
+- CI success confirms native build, Gradle compilation, and APK packaging only. It does not prove Telegram runtime behavior or replace testing on physical Android devices.
+- Earlier run #209 passed for commit `ff3be94ab408aee4e9c8698e7578dffeb789c033`, validating the v1→v2 transfer database migration and persisted download retry references at compile/package level.
+
+## Release gate
+
+A build is not considered ready until CI passes for the latest source, Telegram login works end-to-end against a test account, file transfer is verified, app lock/relock and recovery are tested on devices, and a signed release APK is produced.
+
+## Planned / wishlist (not implemented)
+
+- Recursive folder upload with virtual folder hierarchy stored in a versioned Telegram-side index/manifest.
+- Automatic index backup after folder/file changes and automatic restore after reinstall when the same Telegram account signs in. Telegram remains the file-content store; local DB remains a cache. Design integrity checks, versioning, conflict handling, and recovery from deleted index messages before implementation.
