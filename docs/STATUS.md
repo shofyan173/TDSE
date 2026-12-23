@@ -20,7 +20,7 @@ Last updated: 2026-12-23
 - Live insertion of newly received Saved Messages through TDLib message updates, plus a manual refresh action to re-read the newest 100 messages after reconnects.
 - Media metadata includes message date, caption, and thumbnail file IDs; available thumbnails are downloaded and rendered in File Manager.
 - Persistent local transfer-history ledger for uploads and downloads.
-- Failed uploads can be retried from Transfer history while their temporary source file remains available in the current app session; completed uploads release their temporary source and retry metadata. The retry action reuses the same history entry to avoid duplicate rows.
+- Failed uploads can be retried from Transfer history across app-process restarts: the source copy is kept in app-private `filesDir/tdse_uploads`, while its path and MIME type are persisted in transfer-history schema v3. On startup, interrupted RUNNING uploads with an intact source are recovered as FAILED and can be retried. Completed uploads release the source copy and clear retry metadata; explicit logout removes the private upload directory. This survives process restarts/app updates, not app uninstall or user-data clearing. The retry action reuses the same history entry to avoid duplicate rows.
 - Failed downloads are correlated to their Telegram file ID, recorded as failed in transfer history, and can be retried using the same history entry. The remote file ID is persisted in the local transfer database (schema migration v1 → v2), so retry references survive app restarts when the TDLib session/database remains intact. This restarts the download request; it is not byte-offset resume.
 - Active user-initiated downloads now expose a cancel action in Transfer history, wired to TDLib `cancelDownloadFile`. The action removes the app's active history mapping and marks the entry CANCELLED; runtime behavior still requires device testing.
 - Explicit logout; local TDLib session data and temporary uploads are removed after TDLib reports the session closed.
@@ -35,7 +35,7 @@ Last updated: 2026-12-23
 
 1. Verify in-app video playback and full-resolution photo preview behavior with different Telegram media sizes, codecs, and large files on real devices.
 2. Validate thumbnail quality, caching, and request volume with a large Saved Messages history.
-3. Complete transfer queue controls (cancel where supported, true byte-offset resume where supported), robust per-file error handling, and background transfers. Upload retry is currently limited to failed items whose temporary source remains available in the current app session.
+3. Complete transfer queue scheduling/concurrency limits, true byte-offset resume where supported, background transfers, and queue-wide cancellation/reordering. Validate persistent upload retry and interrupted-upload recovery on real devices.
 4. Validate live Saved Messages updates and manual refresh against messages sent from the regular Telegram app, including reconnect and duplicate handling.
 5. Complete supported Telegram authorization recovery and QR/device-confirmation paths; do not expose unsupported passkey behavior as complete.
 6. Add unit/instrumentation tests and dependency/license/security checks.
@@ -61,3 +61,9 @@ A build is not considered ready until CI passes, Telegram login works end-to-end
 
 - Commit `ff3be94ab408aee4e9c8698e7578dffeb789c033` completed GitHub Actions run #209 successfully, validating the v1→v2 transfer database migration and persisted download retry references at compile/package level.
 - Commits `7ae8cd0fcf10bd5d20f618d7a659966b86f76af0` and `cc02430988e0d7c055287e17f6516f5dfb63ac13` add a TDLib download cancellation API and a Transfer history cancel control. CI validation is pending.
+
+
+## Planned / wishlist (not implemented)
+
+- Recursive folder upload with virtual folder hierarchy stored in a versioned Telegram-side index/manifest.
+- Automatic index backup after folder/file changes and automatic restore after reinstall when the same Telegram account signs in. Telegram remains the file-content store; local DB remains a cache. Include integrity checks, versioning, conflict handling, and recovery from deleted index messages before implementation.
