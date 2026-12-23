@@ -1221,7 +1221,7 @@ private fun TdseHome(
                                     if (file.caption.isNotBlank()) Text("Keterangan: ${file.caption}")
                                     Text("Lokasi: ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}")
                                     TextButton(onClick = { pendingTransferFiles = listOf(file); pendingMoveMode = false; detailFile = null }) { Text("Salin ke folder…") }
-                                    TextButton(onClick = { pendingTransferFile = file; pendingMoveMode = true; detailFile = null }) { Text("Pindahkan ke folder…") }
+                                    TextButton(onClick = { pendingTransferFiles = listOf(file); pendingMoveMode = true; detailFile = null }) { Text("Pindahkan ke folder…") }
                                 }
                             },
                             confirmButton = { androidx.compose.material3.TextButton(onClick = { onDownload(file); detailFile = null }) { Text("Unduh") } },
@@ -1247,7 +1247,7 @@ private fun TdseHome(
                                             pendingTransferFiles = emptyList()
                                         }, modifier = Modifier.fillMaxWidth(), enabled = sourceFile.chatId != chatId) { Text(path) }
                                     }
-                                    TextButton(onClick = { pendingTransferFile = null }, modifier = Modifier.fillMaxWidth()) { Text("Batal") }
+                                    TextButton(onClick = { pendingTransferFiles = emptyList() }, modifier = Modifier.fillMaxWidth()) { Text("Batal") }
                                 }
                             }
                         }
