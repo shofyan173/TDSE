@@ -1036,7 +1036,7 @@ private fun TdseHome(
     }
 
     MaterialTheme {
-        Scaffold(topBar = { TopAppBar(title = { Text("TDSE") }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Text("TDSE Drive") }) }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (!unlocked) {
                     Card(Modifier.fillMaxWidth()) {
@@ -1222,6 +1222,7 @@ private fun TdseHome(
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Folder Telegram", style = MaterialTheme.typography.titleMedium)
                                 Text("Setiap folder memiliki satu channel Telegram. Gunakan tanda / untuk membuat subfolder, misalnya Dokumen/Sekolah.", style = MaterialTheme.typography.bodySmall)
+                                Text("Channel boleh diarsipkan di Telegram. TDSE tetap mengaksesnya melalui Chat ID yang tersimpan.", style = MaterialTheme.typography.bodySmall)
                                 OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Nama folder baru") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
                                 if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
