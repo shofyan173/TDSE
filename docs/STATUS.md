@@ -41,6 +41,7 @@ Last updated: 2026-12-23
 - Rename is a Telegram re-upload operation, not an in-place metadata edit; large files consume download and upload bandwidth and temporary app storage.
 - Folder-path mapping remains in app-private preferences and is not automatically synchronized between TDSE installations.
 - Search currently covers the open Telegram chat; it does not crawl every folder channel globally.
+- Folder channel Chat IDs are persisted locally and registered with TDLib on connection. Opening a folder requests its history by Chat ID, so archiving that channel in Telegram does not remove the folder mapping or change the ID used by TDSE. This behavior still needs end-to-end verification on a real account after archiving a channel.
 
 ## Remaining before release
 
