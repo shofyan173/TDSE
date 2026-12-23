@@ -47,6 +47,7 @@ class TdlibEngine(
         fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean)
         fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
         fun onUploadCompleted(fileId: Int, localPath: String?)
+        fun onUploadMessageSent(localPath: String, messageId: Long, chatId: Long)
         fun onUploadFailed(localPath: String, message: String)
         fun onDownloadFailed(fileId: Int, message: String)
         fun onMessagesDeleted(messageIds: List<Long>)
@@ -384,7 +385,10 @@ class TdlibEngine(
                     val path = uploadPathFromMessage(message)
                     val fileId = uploadFileIdFromMessage(message)
                     if (!path.isNullOrBlank() && fileId > 0) uploadFilePaths[fileId] = path
-                    if (!path.isNullOrBlank()) uploadRequestPaths.entries.removeIf { it.value == path }
+                    if (!path.isNullOrBlank()) {
+                        uploadRequestPaths.entries.removeIf { it.value == path }
+                        listener.onUploadMessageSent(path, message.optLong("id"), message.optLong("chat_id"))
+                    }
 
                     // The initial sendMessage response/updateNewMessage can contain a
                     // temporary message whose media file ID is not ready yet. Publish
