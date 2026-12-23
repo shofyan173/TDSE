@@ -388,6 +388,10 @@ class TdlibEngine(
                 pendingMessageTransfers.remove(requestId)?.invoke(false, message)
                 pendingMoveDeletes.remove(requestId)?.invoke(false, message)
                 pendingDeleteCallbacks.remove(requestId)?.invoke(false, message)
+                if (deleteRequestId == requestId) {
+                    deleteRequestId = -1
+                    deleteMessageIds = emptyList()
+                }
             }
             "updateMessageSendFailed" -> {
                 val message = update.optJSONObject("message")
