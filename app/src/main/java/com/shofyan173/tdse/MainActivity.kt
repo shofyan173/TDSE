@@ -104,6 +104,7 @@ class MainActivity : FragmentActivity() {
         lockState = AppLockState(this)
         secretVault = SecretVault(this)
         transferHistory = TransferHistoryStore(this)
+        restoreRetryableUploads()
         refreshTransferHistory()
         unlockedState = !lockState.enabled
         savedApiId = getSharedPreferences("tdse_connection", MODE_PRIVATE)
@@ -362,6 +363,7 @@ class MainActivity : FragmentActivity() {
                             }
                             uploadHistoryByPath.remove(localPath)?.let { historyId ->
                                 retryableUploads.remove(historyId)
+                                transferHistory.updateUploadSource(historyId, null, null)
                                 transferHistory.update(historyId, TransferState.COMPLETED)
                                 refreshTransferHistory()
                             }
@@ -412,7 +414,7 @@ class MainActivity : FragmentActivity() {
                                 secretVault.remove("tdlib.database_key")
                                 getDir("telegram-db", MODE_PRIVATE).deleteRecursively()
                                 getDir("telegram-files", MODE_PRIVATE).deleteRecursively()
-                                File(cacheDir, "tdse_uploads").deleteRecursively()
+                                File(filesDir, "tdse_uploads").deleteRecursively()
                             }.onFailure { errorMessage = "Sesi ditutup, tetapi sebagian data lokal gagal dihapus." }
                             logoutRequested = false
                             engine = null
@@ -480,7 +482,7 @@ class MainActivity : FragmentActivity() {
                     val originalName = queryDisplayName(uri)
                     val mimeType = contentResolver.getType(uri).orEmpty()
                     val name = ensureFileExtension(originalName, mimeType)
-                    val directory = File(cacheDir, "tdse_uploads").apply { mkdirs() }
+                    val directory = File(filesDir, "tdse_uploads").apply { mkdirs() }
                     val safeName = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100)
                     val uploadFolder = File(directory, UUID.randomUUID().toString()).apply { mkdirs() }
                     val target = File(uploadFolder, safeName.ifBlank { "file.bin" })
@@ -488,6 +490,7 @@ class MainActivity : FragmentActivity() {
                         target.outputStream().use { output -> input.copyTo(output) }
                     } ?: error("Tidak dapat membaca file yang dipilih")
                     val historyId = transferHistory.add(name, TransferDirection.UPLOAD, target.length())
+                    transferHistory.updateUploadSource(historyId, target.canonicalPath, mimeType)
                     transferHistory.update(historyId, TransferState.RUNNING, 0L, target.length())
                     uploadHistoryByPath[target.canonicalPath] = historyId
                     retryableUploads[historyId] = target.canonicalPath to mimeType
@@ -540,6 +543,21 @@ class MainActivity : FragmentActivity() {
             refreshTransferHistory()
             errorMessage = error.message ?: "Unduhan ulang gagal"
         }
+    }
+
+
+    private fun restoreRetryableUploads() {
+        transferHistory.recent(500)
+            .filter { it.direction == TransferDirection.UPLOAD && it.state == TransferState.FAILED }
+            .forEach { record ->
+                val path = record.sourcePath ?: return@forEach
+                val file = File(path)
+                if (file.isFile && file.length() > 0L) {
+                    retryableUploads[record.id] = file.canonicalPath to record.mimeType.orEmpty()
+                } else {
+                    transferHistory.updateUploadSource(record.id, null, null)
+                }
+            }
     }
 
     private fun retryUpload(record: TransferRecord) {
