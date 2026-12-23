@@ -228,7 +228,6 @@ class MainActivity : FragmentActivity() {
                                 else errorMessage = message ?: "Operasi file gagal"
                                 if (success && move) {
                                     remoteFiles = remoteFiles.filterNot { item -> files.any { it.messageId == item.messageId } }
-                                    selectedMessageIds = emptySet()
                                 }
                             }
                         } ?: error("Mesin Telegram belum siap")
