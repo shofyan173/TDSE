@@ -303,6 +303,14 @@ class TdlibEngine(
                     val fileId = uploadFileIdFromMessage(message)
                     if (!path.isNullOrBlank() && fileId > 0) uploadFilePaths[fileId] = path
                     if (!path.isNullOrBlank()) uploadRequestPaths.entries.removeIf { it.value == path }
+
+                    // The initial sendMessage response/updateNewMessage can contain a
+                    // temporary message whose media file ID is not ready yet. Publish
+                    // the final, server-confirmed message so File Manager can index it.
+                    if (message.optLong("chat_id") == savedMessagesChatId &&
+                        savedMessagesChatId != 0L) {
+                        listener.onRemoteFiles(extractFiles(JSONArray().put(message)))
+                    }
                 }
             }
             "updateDeleteMessages" -> {
