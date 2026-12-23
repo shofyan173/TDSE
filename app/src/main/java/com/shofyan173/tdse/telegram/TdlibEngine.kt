@@ -73,6 +73,7 @@ class TdlibEngine(
     private val uploadRequestPaths = java.util.concurrent.ConcurrentHashMap<Long, String>()
     private val uploadFilePaths = java.util.concurrent.ConcurrentHashMap<Int, String>()
     private val downloadRequestFiles = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+    private val pendingChannelCreates = java.util.concurrent.ConcurrentHashMap<Long, (Long?, String?) -> Unit>()
 
     fun start() {
         require(apiId > 0) { "Telegram API ID tidak valid" }
@@ -233,7 +234,7 @@ class TdlibEngine(
                 .put("caption", formattedCaption)
         }
         val request = JSONObject().put("@type", "sendMessage")
-            .put("chat_id", savedMessagesChatId)
+            .put("chat_id", targetChatId)
             .put("topic_id", JSONObject.NULL)
             .put("reply_to", JSONObject.NULL)
             .put("options", JSONObject.NULL)
@@ -387,6 +388,7 @@ class TdlibEngine(
                 val requestId = update.optLong("@extra", -2L)
                 val uploadPath = uploadRequestPaths.remove(requestId)
                 val downloadFileId = downloadRequestFiles.remove(requestId)
+                val channelCallback = pendingChannelCreates.remove(requestId)
                 val message = update.optString("message", "Permintaan Telegram gagal").take(300)
                 when {
                     !uploadPath.isNullOrBlank() -> listener.onUploadFailed(uploadPath, message)
