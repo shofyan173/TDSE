@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -161,6 +162,7 @@ class MainActivity : FragmentActivity() {
                 onLoadMore = { loadMoreHistory() },
                 onRefresh = { refreshHistory() },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
+                onUploadFolder = { uri -> uploadSelectedFolder(uri) },
                 onPreviewPhoto = { file ->
                     runCatching {
                         require(file.mediaType == "messagePhoto") { "Pratinjau penuh hanya tersedia untuk foto." }
@@ -477,14 +479,76 @@ class MainActivity : FragmentActivity() {
             ?: run { historyLoading = false }
     }
 
+    private data class FolderUploadSource(val uri: Uri, val relativePath: String)
+
     private fun uploadSelectedFiles(uris: List<Uri>) {
-        if (logoutRequested) return
-        if (savedMessagesChatId == 0L || uris.isEmpty()) {
+        uploadSources(uris.map { FolderUploadSource(it, "") })
+    }
+
+    private fun uploadSelectedFolder(treeUri: Uri) {
+        if (logoutRequested || savedMessagesChatId == 0L) {
             errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
             return
         }
         Thread {
-            uris.forEach { uri ->
+            runCatching { collectFolderFiles(treeUri) }
+                .onSuccess { sources ->
+                    if (sources.isEmpty()) {
+                        runOnUiThread { errorMessage = "Folder kosong atau tidak berisi file yang dapat dibaca." }
+                    } else {
+                        runOnUiThread { transferMessage = "Menyiapkan ${sources.size} file dari folder…" }
+                        uploadSources(sources)
+                    }
+                }
+                .onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Tidak dapat membaca folder." } }
+        }.start()
+    }
+
+    private fun collectFolderFiles(treeUri: Uri): List<FolderUploadSource> {
+        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootName = rootId.substringAfterLast(':').ifBlank { "Folder" }
+        val result = mutableListOf<FolderUploadSource>()
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        fun walk(parentId: String, parentPath: String, depth: Int) {
+            require(depth <= 32) { "Struktur folder terlalu dalam (maksimal 32 tingkat)." }
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+            contentResolver.query(childrenUri, columns, null, null, null)?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val childId = cursor.getString(idColumn) ?: continue
+                    val childName = cursor.getString(nameColumn)?.takeIf { it.isNotBlank() } ?: "file"
+                    val mime = cursor.getString(mimeColumn).orEmpty()
+                    val relativePath = "$parentPath/$childName"
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        walk(childId, relativePath, depth + 1)
+                    } else {
+                        result += FolderUploadSource(
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, childId),
+                            relativePath
+                        )
+                    }
+                }
+            } ?: error("Penyedia dokumen tidak dapat membaca isi folder.")
+        }
+        walk(rootId, rootName, 0)
+        return result
+    }
+
+    private fun uploadSources(sources: List<FolderUploadSource>) {
+        if (logoutRequested) return
+        if (savedMessagesChatId == 0L || sources.isEmpty()) {
+            errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
+            return
+        }
+        Thread {
+            sources.forEach { source ->
+                val uri = source.uri
                 runCatching {
                     val originalName = queryDisplayName(uri)
                     val mimeType = contentResolver.getType(uri).orEmpty()
@@ -503,7 +567,7 @@ class MainActivity : FragmentActivity() {
                     retryableUploads[historyId] = target.canonicalPath to mimeType
                     runOnUiThread { refreshTransferHistory(); transferMessage = "Mengunggah: $name" }
                     try {
-                        engine?.uploadMedia(target.absolutePath, mimeType)
+                        engine?.uploadMedia(target.absolutePath, mimeType, source.relativePath.take(900))
                             ?: error("Mesin Telegram belum siap")
                     } catch (error: Throwable) {
                         transferHistory.update(historyId, TransferState.FAILED, 0L, target.length(), error.message ?: "Unggah gagal")
@@ -702,12 +766,15 @@ private fun TdseHome(
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
+    onUploadFolder: (Uri) -> Unit,
     onPreviewPhoto: (RemoteFile) -> Unit,
     onPreviewVideo: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
     onDelete: (List<RemoteFile>) -> Unit
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
+    var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedFolderName by remember { mutableStateOf("") }
     var selectedPage by remember { mutableIntStateOf(0) }
     var fileSearch by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("Semua") }
@@ -735,6 +802,13 @@ private fun TdseHome(
     var termsAccepted by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            selectedFolderUri = uri
+            selectedFolderName = runCatching { DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':') }.getOrDefault("Folder").ifBlank { "Folder" }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri ->
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -917,6 +991,7 @@ private fun TdseHome(
                                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         TelegramThumbnail(file) { if (file.mediaType == "messagePhoto") onPreviewPhoto(file) else if (file.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")) onPreviewVideo(file) else previewImagePath = file.thumbnailPath }
                                                         Text(file.fileName, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                                                        if (file.caption.isNotBlank()) Text(file.caption, maxLines = 2, style = MaterialTheme.typography.labelSmall)
                                                         if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                                         Text(android.text.format.Formatter.formatFileSize(context, file.sizeBytes), style = MaterialTheme.typography.bodySmall)
                                                         androidx.compose.material3.Checkbox(checked = file.messageId in selectedMessageIds, onCheckedChange = { checked ->
@@ -938,6 +1013,7 @@ private fun TdseHome(
                                         Column(Modifier.weight(1f)) {
                                             Text(file.fileName, style = MaterialTheme.typography.bodyMedium)
                                             Text("${file.mediaType.removePrefix("message")} · ${android.text.format.Formatter.formatFileSize(context, file.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
+                                            if (file.caption.isNotBlank()) Text("Folder: ${file.caption}", style = MaterialTheme.typography.labelSmall, maxLines = 2)
                                             if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                         }
                                         Button(onClick = { onDownload(file) }) { Text("Unduh") }
@@ -1047,6 +1123,21 @@ private fun TdseHome(
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) {
                         androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
                         Text(" Pilih file dari perangkat")
+                    }
+                    Button(onClick = { folderPicker.launch(null) }, Modifier.fillMaxWidth()) {
+                        androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
+                        Text(" Pilih folder dari perangkat")
+                    }
+                    if (selectedFolderUri != null) {
+                        Text("Folder dipilih: $selectedFolderName")
+                        Button(onClick = {
+                            selectedFolderUri?.let(onUploadFolder)
+                            selectedFolderUri = null
+                            selectedFolderName = ""
+                        }, enabled = savedMessagesReady, modifier = Modifier.fillMaxWidth()) {
+                            androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
+                            Text(" Unggah seluruh isi folder")
+                        }
                     }
                     if (selectedUris.isNotEmpty()) {
                         Text("${selectedUris.size} file dipilih")
