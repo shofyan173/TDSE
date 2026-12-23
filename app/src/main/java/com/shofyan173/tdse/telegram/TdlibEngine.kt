@@ -389,6 +389,7 @@ class TdlibEngine(
                         uploadRequestPaths.entries.removeIf { it.value == path }
                         listener.onUploadMessageSent(path, message.optLong("id"), message.optLong("chat_id"))
                     }
+                    if (fileId > 0) uploadFilePaths.remove(fileId)
 
                     // The initial sendMessage response/updateNewMessage can contain a
                     // temporary message whose media file ID is not ready yet. Publish
