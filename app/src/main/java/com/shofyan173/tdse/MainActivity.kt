@@ -217,13 +217,13 @@ class MainActivity : FragmentActivity() {
                         transferMessage = "Menghapus ${files.size} file dari ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}…"
                     }.onFailure { errorMessage = it.message ?: "Penghapusan gagal" }
                 },
-                onTransferFile = { file, destinationChatId, move ->
+                onTransferFile = { files, destinationChatId, move ->
                     runCatching {
-                        engine?.transferMessages(file.chatId, destinationChatId, listOf(file.messageId), move) { success, message ->
+                        engine?.transferMessages(files.first().chatId, destinationChatId, files.map { it.messageId }, move) { success, message ->
                             runOnUiThread {
                                 if (success) transferMessage = if (move) "File dipindahkan ke folder tujuan" else "File disalin ke folder tujuan"
                                 else errorMessage = message ?: "Operasi file gagal"
-                                if (success && move) remoteFiles = remoteFiles.filterNot { it.messageId == file.messageId }
+                                if (success && move) remoteFiles = remoteFiles.filterNot { item -> files.any { it.messageId == item.messageId } }
                             }
                         } ?: error("Mesin Telegram belum siap")
                     }.onFailure { errorMessage = it.message ?: "Operasi file gagal" }
@@ -875,7 +875,7 @@ private fun TdseHome(
     onPreviewVideo: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
     onDelete: (List<RemoteFile>) -> Unit,
-    onTransferFile: (RemoteFile, Long, Boolean) -> Unit
+    onTransferFile: (List<RemoteFile>, Long, Boolean) -> Unit
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
     var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
@@ -887,7 +887,7 @@ private fun TdseHome(
     var newestFirst by remember { mutableStateOf(true) }
     var sortMode by remember { mutableStateOf("Terbaru") }
     var detailFile by remember { mutableStateOf<RemoteFile?>(null) }
-    var pendingTransferFile by remember { mutableStateOf<RemoteFile?>(null) }
+    var pendingTransferFiles by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
     var pendingMoveMode by remember { mutableStateOf(false) }
     var selectedMessageIds by remember { mutableStateOf(setOf<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -1141,10 +1141,18 @@ private fun TdseHome(
                                     }
                                     if (newestFirst) ordered.reversed() else ordered
                                 }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton(onClick = {
+                                        selectedMessageIds = if (selectedMessageIds.size == visibleFiles.size) emptySet()
+                                        else visibleFiles.map { it.messageId }.toSet()
+                                    }) { Text(if (visibleFiles.isNotEmpty() && selectedMessageIds.size == visibleFiles.size) "Batalkan pilihan" else "Pilih semua") }
+                                    Text("${selectedMessageIds.size} dipilih", style = MaterialTheme.typography.bodySmall)
+                                }
                                 if (selectedMessageIds.isNotEmpty()) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${selectedMessageIds.size} dipilih")
-                                        TextButton(onClick = { showDeleteConfirm = true }) { Text("Hapus dari Telegram") }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = { pendingTransferFiles = visibleFiles.filter { it.messageId in selectedMessageIds }; pendingMoveMode = false }) { Text("Salin") }
+                                        TextButton(onClick = { pendingTransferFiles = visibleFiles.filter { it.messageId in selectedMessageIds }; pendingMoveMode = true }) { Text("Pindahkan") }
+                                        TextButton(onClick = { showDeleteConfirm = true }) { Text("Hapus") }
                                     }
                                 }
                                 if (visibleFiles.isEmpty()) Text("Tidak ada file yang cocok dengan filter.")
@@ -1209,7 +1217,7 @@ private fun TdseHome(
                                     if (file.dateUnix > 0L) Text("Tanggal: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L))}")
                                     if (file.caption.isNotBlank()) Text("Keterangan: ${file.caption}")
                                     Text("Lokasi: ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}")
-                                    TextButton(onClick = { pendingTransferFile = file; pendingMoveMode = false; detailFile = null }) { Text("Salin ke folder…") }
+                                    TextButton(onClick = { pendingTransferFiles = listOf(file); pendingMoveMode = false; detailFile = null }) { Text("Salin ke folder…") }
                                     TextButton(onClick = { pendingTransferFile = file; pendingMoveMode = true; detailFile = null }) { Text("Pindahkan ke folder…") }
                                 }
                             },
@@ -1218,20 +1226,21 @@ private fun TdseHome(
                         )
                     }
 
-                    if (pendingTransferFile != null) {
-                        val sourceFile = pendingTransferFile!!
-                        androidx.compose.ui.window.Dialog(onDismissRequest = { pendingTransferFile = null }) {
+                    if (pendingTransferFiles.isNotEmpty()) {
+                        val sourceFiles = pendingTransferFiles
+                        val sourceFile = sourceFiles.first()
+                        androidx.compose.ui.window.Dialog(onDismissRequest = { pendingTransferFiles = emptyList() }) {
                             Card {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(if (pendingMoveMode) "Pindahkan file ke…" else "Salin file ke…", style = MaterialTheme.typography.titleMedium)
-                                    Text("File: ${sourceFile.fileName}", style = MaterialTheme.typography.bodySmall)
+                                    Text(if (sourceFiles.size == 1) "File: ${sourceFile.fileName}" else "${sourceFiles.size} file dipilih", style = MaterialTheme.typography.bodySmall)
                                     TextButton(onClick = {
-                                        if (sourceFile.chatId != savedMessagesChatId) onTransferFile(sourceFile, savedMessagesChatId, pendingMoveMode)
-                                        pendingTransferFile = null
+                                        if (sourceFile.chatId != savedMessagesChatId) onTransferFile(sourceFiles, savedMessagesChatId, pendingMoveMode)
+                                        pendingTransferFiles = emptyList()
                                     }, enabled = sourceFile.chatId != 0L && sourceFile.chatId != savedMessagesChatId) { Text("Pesan Tersimpan") }
                                     folderChannels.toSortedMap().forEach { (path, chatId) ->
                                         TextButton(onClick = {
-                                            if (sourceFile.chatId != chatId) onTransferFile(sourceFile, chatId, pendingMoveMode)
+                                            if (sourceFile.chatId != chatId) onTransferFile(sourceFiles, chatId, pendingMoveMode)
                                             pendingTransferFile = null
                                         }, modifier = Modifier.fillMaxWidth(), enabled = sourceFile.chatId != chatId) { Text(path) }
                                     }
