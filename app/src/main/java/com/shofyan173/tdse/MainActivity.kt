@@ -82,6 +82,8 @@ class MainActivity : FragmentActivity() {
     private var savedMessagesChatId by mutableStateOf(0L)
     private val folderChannelMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var folderChannelEntries by mutableStateOf<Map<String, Long>>(emptyMap())
+    private var activeFolderChatId by mutableStateOf(0L)
+    private var activeFolderPath by mutableStateOf("")
     private var remoteFiles by mutableStateOf(emptyList<RemoteFile>())
     private var historyOldestMessageId by mutableStateOf(0L)
     private var historyHasMore by mutableStateOf(false)
@@ -167,7 +169,10 @@ class MainActivity : FragmentActivity() {
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onUploadFolder = { uri -> uploadSelectedFolder(uri) },
                 folderChannels = folderChannelEntries,
+                activeFolderPath = activeFolderPath,
                 onCreateFolder = { name -> createFolderChannel(name) },
+                onOpenFolder = { path, chatId -> openFolderChannel(path, chatId) },
+                onOpenSavedMessages = { openSavedMessages() },
                 onPreviewPhoto = { file ->
                     runCatching {
                         require(file.mediaType == "messagePhoto") { "Pratinjau penuh hanya tersedia untuk foto." }
@@ -206,7 +211,7 @@ class MainActivity : FragmentActivity() {
                 },
                 onDelete = { files ->
                     runCatching {
-                        engine?.deleteMessages(savedMessagesChatId, files.map { it.messageId })
+                        engine?.deleteMessages(if (activeFolderChatId != 0L) activeFolderChatId else savedMessagesChatId, files.map { it.messageId })
                             ?: error("Mesin Telegram belum siap")
                         transferMessage = "Menghapus ${files.size} file dari Pesan Tersimpan…"
                     }.onFailure { errorMessage = it.message ?: "Penghapusan gagal" }
@@ -271,10 +276,12 @@ class MainActivity : FragmentActivity() {
                 override fun onRemoteFiles(files: List<RemoteFile>) {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
-                        remoteFiles = (remoteFiles + files)
+                        val activeChatId = if (activeFolderChatId != 0L) activeFolderChatId else savedMessagesChatId
+                        val relevantFiles = files.filter { it.chatId == activeChatId }
+                        remoteFiles = (remoteFiles + relevantFiles)
                             .distinctBy { it.messageId }
                             .sortedByDescending { it.messageId }
-                        files.forEach { file ->
+                        relevantFiles.forEach { file ->
                             val thumbnailId = file.thumbnailFileId
                             if (thumbnailId != null && file.thumbnailPath == null &&
                                 thumbnailMessageByFileId.putIfAbsent(thumbnailId, file.messageId) == null) {
@@ -446,7 +453,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-            }).also { it.start() }
+            }).also { it.registerFolderChannels(folderChannelMap.values); it.start() }
         }.onFailure {
             connectionState = "Gagal memulai"
             errorMessage = it.message ?: "Tidak dapat memulai mesin Telegram."
@@ -471,7 +478,7 @@ class MainActivity : FragmentActivity() {
     private fun loadMoreHistory() {
         if (logoutRequested || historyLoading || !historyHasMore || savedMessagesChatId == 0L) return
         historyLoading = true
-        engine?.requestChatHistory(savedMessagesChatId, historyOldestMessageId)
+        engine?.requestChatHistory(if (activeFolderChatId != 0L) activeFolderChatId else savedMessagesChatId, historyOldestMessageId)
             ?: run { historyLoading = false }
     }
 
@@ -480,7 +487,7 @@ class MainActivity : FragmentActivity() {
     private fun refreshHistory() {
         if (logoutRequested || historyLoading || savedMessagesChatId == 0L) return
         historyLoading = true
-        engine?.requestChatHistory(savedMessagesChatId, 0L, 100)
+        engine?.requestChatHistory(if (activeFolderChatId != 0L) activeFolderChatId else savedMessagesChatId, 0L, 100)
             ?: run { historyLoading = false }
     }
 
@@ -628,9 +635,31 @@ class MainActivity : FragmentActivity() {
         engine?.createPrivateChannel(clean, "TDSE folder: $clean") { id, error ->
             if (id != null && id != 0L) {
                 persistFolderChannel(clean, id)
+                engine?.registerFolderChannels(listOf(id))
                 runOnUiThread { transferMessage = "Folder $clean berhasil dibuat di TDSE dan Telegram." }
             } else runOnUiThread { errorMessage = error ?: "Gagal membuat channel Telegram." }
         } ?: run { errorMessage = "Mesin Telegram belum siap." }
+    }
+    private fun openFolderChannel(path: String, chatId: Long) {
+        if (chatId == 0L) return
+        activeFolderPath = path
+        activeFolderChatId = chatId
+        remoteFiles = emptyList()
+        historyOldestMessageId = 0L
+        historyHasMore = false
+        historyLoading = true
+        engine?.registerFolderChannels(listOf(chatId))
+        engine?.requestChatHistory(chatId, 0L, 100) ?: run { historyLoading = false }
+    }
+
+    private fun openSavedMessages() {
+        activeFolderPath = ""
+        activeFolderChatId = 0L
+        remoteFiles = emptyList()
+        historyOldestMessageId = 0L
+        historyHasMore = false
+        historyLoading = true
+        if (savedMessagesChatId != 0L) engine?.requestChatHistory(savedMessagesChatId, 0L, 100) ?: run { historyLoading = false }
     }
     private fun cancelDownload(record: TransferRecord) {
         if (record.direction != TransferDirection.DOWNLOAD || record.state != TransferState.RUNNING) return
@@ -820,7 +849,10 @@ private fun TdseHome(
     onUpload: (List<Uri>) -> Unit,
     onUploadFolder: (Uri) -> Unit,
     folderChannels: Map<String, Long>,
+    activeFolderPath: String,
     onCreateFolder: (String) -> Unit,
+    onOpenFolder: (String, Long) -> Unit,
+    onOpenSavedMessages: () -> Unit,
     onPreviewPhoto: (RemoteFile) -> Unit,
     onPreviewVideo: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
@@ -1007,9 +1039,9 @@ private fun TdseHome(
                                 Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
                                 if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
                                 folderChannels.toSortedMap().forEach { (folder, chatId) ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(folder, modifier = Modifier.weight(1f))
-                                        Text("Channel aktif", style = MaterialTheme.typography.labelSmall)
+                                        TextButton(onClick = { onOpenFolder(folder, chatId) }) { Text(if (activeFolderPath == folder) "Terbuka" else "Buka") }
                                     }
                                 }
                             }
@@ -1020,9 +1052,10 @@ private fun TdseHome(
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null)
-                                    Text("File Manager · Pesan Tersimpan", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (activeFolderPath.isBlank()) "File Manager · Pesan Tersimpan" else "File Manager · $activeFolderPath", style = MaterialTheme.typography.titleMedium)
                                 }
-                                Text("Daftar ini membaca pesan Telegram langsung; file tidak diunggah ulang.", style = MaterialTheme.typography.bodySmall)
+                                if (activeFolderPath.isNotBlank()) TextButton(onClick = onOpenSavedMessages) { Text("Kembali ke Pesan Tersimpan") }
+                                Text("Daftar ini membaca file langsung dari channel Telegram yang dipilih.", style = MaterialTheme.typography.bodySmall)
                                 Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
