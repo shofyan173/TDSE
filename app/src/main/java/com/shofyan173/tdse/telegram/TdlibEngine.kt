@@ -46,6 +46,7 @@ class TdlibEngine(
         fun onRemoteFiles(files: List<RemoteFile>)
         fun onHistoryPage(oldestMessageId: Long, hasMore: Boolean)
         fun onFileProgress(fileId: Int, downloaded: Long, total: Long, localPath: String?)
+        fun onUploadProgress(localPath: String, uploaded: Long, total: Long)
         fun onUploadCompleted(fileId: Int, localPath: String?)
         fun onUploadMessageSent(localPath: String, messageId: Long, chatId: Long)
         fun onUploadFailed(localPath: String, message: String)
@@ -448,6 +449,7 @@ class TdlibEngine(
                 )
                 if (uploading && !localPath.isNullOrBlank()) {
                     uploadFilePaths[file.optInt("id")] = localPath
+                    listener.onUploadProgress(localPath, transferred, file.optLong("size"))
                 }
                 if (local?.optBoolean("is_uploading_completed") == true) {
                     listener.onUploadCompleted(file.optInt("id"), localPath)
