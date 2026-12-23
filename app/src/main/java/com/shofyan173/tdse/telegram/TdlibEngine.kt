@@ -188,12 +188,19 @@ class TdlibEngine(
         pendingMessageTransfers[requestId] = { success, error ->
             if (success && move) {
                 runCatching {
-                    val deleteId = send(JSONObject().put("@type", "deleteMessages")
+                    val deleteId = requestCounter.incrementAndGet()
+                    pendingMoveDeletes[deleteId] = callback
+                    val deleteRequest = JSONObject()
+                        .put("@type", "deleteMessages")
                         .put("chat_id", fromChatId)
                         .put("message_ids", JSONArray(ids))
-                        .put("revoke", true))
-                    pendingMoveDeletes[deleteId] = callback
-                }.onFailure { callback(false, it.message ?: "Salinan berhasil, tetapi file asal gagal dihapus") }
+                        .put("revoke", true)
+                        .put("@extra", deleteId)
+                    JsonClient.send(clientId, deleteRequest.toString())
+                }.onFailure { error ->
+                    pendingMoveDeletes.entries.removeIf { it.value === callback }
+                    callback(false, error.message ?: "Salinan berhasil, tetapi file asal gagal dihapus")
+                }
             } else callback(success, error)
         }
         val request = JSONObject()
