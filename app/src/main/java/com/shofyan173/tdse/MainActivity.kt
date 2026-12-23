@@ -80,6 +80,7 @@ class MainActivity : FragmentActivity() {
     private var transferMessage by mutableStateOf("")
     private var savedApiId by mutableStateOf("")
     private var savedMessagesChatId by mutableStateOf(0L)
+    @Volatile private var savedMessagesReadySignal = java.util.concurrent.CountDownLatch(1)
     private val folderChannelMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var folderChannelEntries by mutableStateOf<Map<String, Long>>(emptyMap())
     private var activeFolderChatId by mutableStateOf(0L)
@@ -284,6 +285,7 @@ class MainActivity : FragmentActivity() {
             authorizationState = "Menunggu status otorisasi"
             errorMessage = ""
             savedMessagesChatId = 0L
+            savedMessagesReadySignal = java.util.concurrent.CountDownLatch(1)
             activeFolderChatId = 0L
             activeFolderPath = ""
             remoteFiles = emptyList()
@@ -306,6 +308,7 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         savedMessagesChatId = chatId
+                        savedMessagesReadySignal.countDown()
                         historyOldestMessageId = 0L
                         historyHasMore = false
                         historyLoading = true
@@ -635,11 +638,18 @@ class MainActivity : FragmentActivity() {
 
     private fun uploadSources(sources: List<FolderUploadSource>, folderChannels: Map<String, Long>? = null) {
         if (logoutRequested) return
-        if (savedMessagesChatId == 0L || sources.isEmpty()) {
-            errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
+        if (authorizationState != "authorizationStateReady" || sources.isEmpty()) {
+            errorMessage = if (sources.isEmpty()) "Pilih file terlebih dahulu." else "Hubungkan akun Telegram terlebih dahulu."
             return
         }
         Thread {
+            if (folderChannels == null && savedMessagesChatId == 0L) {
+                runOnUiThread { transferMessage = "Menyiapkan Pesan Tersimpan untuk upload…" }
+                if (!savedMessagesReadySignal.await(120, java.util.concurrent.TimeUnit.SECONDS) || savedMessagesChatId == 0L) {
+                    runOnUiThread { errorMessage = "Telegram belum menyiapkan Pesan Tersimpan. Coba lagi tanpa menutup aplikasi." }
+                    return@Thread
+                }
+            }
             sources.forEach { source ->
                 val uri = source.uri
                 runCatching {
@@ -1455,14 +1465,14 @@ private fun TdseHome(
                             selectedFolderUri?.let(onUploadFolder)
                             selectedFolderUri = null
                             selectedFolderName = ""
-                        }, enabled = savedMessagesReady, modifier = Modifier.fillMaxWidth()) {
+                        }, enabled = authorizationState == "authorizationStateReady", modifier = Modifier.fillMaxWidth()) {
                             androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
                             Text(" Unggah seluruh isi folder")
                         }
                     }
                     if (selectedUris.isNotEmpty()) {
                         Text("${selectedUris.size} file dipilih")
-                        Button(onClick = { onUpload(selectedUris) }, enabled = savedMessagesReady, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { onUpload(selectedUris) }, enabled = authorizationState == "authorizationStateReady", modifier = Modifier.fillMaxWidth()) {
                             androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
                             Text(" Kirim ke Pesan Tersimpan")
                         }
