@@ -631,18 +631,20 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun createFolderChannel(name: String) {
-        val clean = name.trim().take(128)
-        if (clean.isBlank()) { errorMessage = "Nama folder tidak boleh kosong."; return }
+        val segments = name.trim().trim('/').split('/').map { it.trim() }.filter { it.isNotBlank() }
+        if (segments.isEmpty() || segments.any { it.length > 128 }) { errorMessage = "Nama folder harus 1–128 karakter per tingkat."; return }
         if (authorizationState != "authorizationStateReady") { errorMessage = "Hubungkan Telegram terlebih dahulu."; return }
-        if (folderChannelMap.containsKey(clean)) { errorMessage = "Folder/channel sudah ada."; return }
-        transferMessage = "Membuat channel Telegram: $clean"
-        engine?.createPrivateChannel(clean, "TDSE folder: $clean") { id, error ->
-            if (id != null && id != 0L) {
-                persistFolderChannel(clean, id)
-                engine?.registerFolderChannels(listOf(id))
-                runOnUiThread { transferMessage = "Folder $clean berhasil dibuat di TDSE dan Telegram." }
-            } else runOnUiThread { errorMessage = error ?: "Gagal membuat channel Telegram." }
-        } ?: run { errorMessage = "Mesin Telegram belum siap." }
+        val fullPath = segments.joinToString("/")
+        Thread {
+            runCatching {
+                var current = ""
+                segments.forEach { segment ->
+                    current = if (current.isBlank()) segment else "$current/$segment"
+                    ensureFolderChannel(current)
+                }
+                runOnUiThread { transferMessage = "Folder $fullPath berhasil dibuat di TDSE dan Telegram." }
+            }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Gagal membuat folder/channel." } }
+        }.start()
     }
     private fun openFolderChannel(path: String, chatId: Long) {
         if (chatId == 0L) return
@@ -1038,7 +1040,7 @@ private fun TdseHome(
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Folder Telegram", style = MaterialTheme.typography.titleMedium)
-                                Text("Setiap folder memiliki satu channel Telegram privat. Channel yang sudah dibuat akan digunakan kembali.", style = MaterialTheme.typography.bodySmall)
+                                Text("Setiap folder memiliki satu channel Telegram. Gunakan tanda / untuk membuat subfolder, misalnya Dokumen/Sekolah.", style = MaterialTheme.typography.bodySmall)
                                 OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Nama folder baru") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
                                 if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
