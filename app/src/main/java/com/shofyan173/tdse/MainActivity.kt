@@ -508,11 +508,11 @@ class MainActivity : FragmentActivity() {
         Thread {
             runCatching {
                 val plan = collectFolderFiles(treeUri)
-                require(plan.sources.isNotEmpty()) { "Folder kosong atau tidak berisi file yang dapat dibaca." }
                 runOnUiThread { transferMessage = "Membuat/memeriksa ${plan.folderPaths.size} channel folder…" }
                 val channels = linkedMapOf<String, Long>()
                 plan.folderPaths.sortedBy { it.count { ch -> ch == '/' } }.forEach { path -> channels[path] = ensureFolderChannel(path) }
-                uploadSources(plan.sources, channels)
+                if (plan.sources.isEmpty()) runOnUiThread { transferMessage = "Folder kosong. Channel folder berhasil disiapkan." }
+                else uploadSources(plan.sources, channels)
             }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Tidak dapat menyiapkan folder." } }
         }.start()
     }
