@@ -1160,7 +1160,7 @@ private fun TdseHome(
                                     Text(" Upload folder")
                                 }
                                 if (selectedUris.isNotEmpty()) {
-                                    Text("\${selectedUris.size} file dipilih", style = MaterialTheme.typography.bodySmall)
+                                    Text("${selectedUris.size} file dipilih", style = MaterialTheme.typography.bodySmall)
                                     Button(
                                         onClick = { onUpload(selectedUris); selectedUris = emptyList() },
                                         enabled = authorizationState == "authorizationStateReady",
@@ -1168,7 +1168,7 @@ private fun TdseHome(
                                     ) { Text("Mulai upload file") }
                                 }
                                 if (selectedFolderUri != null) {
-                                    Text("Folder dipilih: \$selectedFolderName", style = MaterialTheme.typography.bodySmall)
+                                    Text("Folder dipilih: $selectedFolderName", style = MaterialTheme.typography.bodySmall)
                                     Button(
                                         onClick = {
                                             selectedFolderUri?.let(onUploadFolder)
@@ -1193,7 +1193,7 @@ private fun TdseHome(
                                             )
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Text(
-                                                    "\$percent% · \${android.text.format.Formatter.formatFileSize(context, record.transferredBytes)} / \${android.text.format.Formatter.formatFileSize(context, record.totalBytes)}",
+                                                    "${percent}% · ${android.text.format.Formatter.formatFileSize(context, record.transferredBytes)} / ${android.text.format.Formatter.formatFileSize(context, record.totalBytes)}",
                                                     style = MaterialTheme.typography.bodySmall
                                                 )
                                                 Text(
