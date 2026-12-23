@@ -613,8 +613,8 @@ class MainActivity : FragmentActivity() {
         runOnUiThread { folderChannelEntries = folderChannelMap.toMap() }
     }
 
-    private fun ensureFolderChannel(path: String): Long {
-        folderChannelMap[path]?.let { return it }
+    private fun ensureFolderChannel(path: String): Long = synchronized(folderChannelMap) {
+        folderChannelMap[path]?.let { return@synchronized it }
         val latch = java.util.concurrent.CountDownLatch(1)
         var createdId = 0L
         var failure: String? = null
@@ -627,9 +627,8 @@ class MainActivity : FragmentActivity() {
         } ?: error("Mesin Telegram belum siap")
         if (!latch.await(90, java.util.concurrent.TimeUnit.SECONDS)) error("Waktu pembuatan channel habis: $path")
         if (createdId == 0L) error(failure ?: "Gagal membuat channel: $path")
-        return createdId
+        createdId
     }
-
     private fun createFolderChannel(name: String) {
         val segments = name.trim().trim('/').split('/').map { it.trim() }.filter { it.isNotBlank() }
         if (segments.isEmpty() || segments.any { it.length > 128 }) { errorMessage = "Nama folder harus 1–128 karakter per tingkat."; return }
