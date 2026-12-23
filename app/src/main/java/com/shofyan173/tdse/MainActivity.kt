@@ -355,19 +355,26 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         runCatching {
-                            val root = File(cacheDir, "tdse_uploads").canonicalFile
+                            // Upload sources are deliberately kept in filesDir so failed
+                            // uploads survive process restarts. Remove only files inside
+                            // this private directory after Telegram confirms completion.
+                            val root = File(filesDir, "tdse_uploads").canonicalFile
                             val uploaded = File(localPath).canonicalFile
                             if (uploaded.path.startsWith(root.path + File.separator)) {
                                 uploaded.delete()
                                 uploaded.parentFile?.delete()
                             }
-                            uploadHistoryByPath.remove(localPath)?.let { historyId ->
-                                retryableUploads.remove(historyId)
-                                transferHistory.updateUploadSource(historyId, null, null)
-                                transferHistory.update(historyId, TransferState.COMPLETED)
+                            val historyId = uploadHistoryByPath.remove(uploaded.path)
+                                ?: uploadHistoryByPath.remove(localPath)
+                            historyId?.let {
+                                retryableUploads.remove(it)
+                                transferHistory.updateUploadSource(it, null, null)
+                                transferHistory.update(it, TransferState.COMPLETED)
                                 refreshTransferHistory()
                             }
                             transferMessage = "Unggah selesai"
+                        }.onFailure { error ->
+                            errorMessage = error.message ?: "Unggahan selesai, tetapi riwayat gagal diperbarui."
                         }
                     }
                 }
