@@ -1061,10 +1061,27 @@ private fun TdseHome(
                                 OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Nama folder baru") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
                                 if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
-                                folderChannels.toSortedMap().forEach { (folder, chatId) ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(folder, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = { onOpenFolder(folder, chatId) }) { Text(if (activeFolderPath == folder) "Terbuka" else "Buka") }
+                                folderChannels.toSortedMap().toList().chunked(2).forEach { pair ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        pair.forEach { (folder, chatId) ->
+                                            Card(
+                                                modifier = Modifier.weight(1f).clickable { onOpenFolder(folder, chatId) },
+                                                colors = CardDefaults.cardColors(
+                                                    containerColor = if (activeFolderPath == folder) MaterialTheme.colorScheme.secondaryContainer
+                                                    else MaterialTheme.colorScheme.surfaceVariant
+                                                )
+                                            ) {
+                                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary)
+                                                    Text(folder.substringAfterLast('/'), maxLines = 1, style = MaterialTheme.typography.titleSmall)
+                                                    Text(folder, maxLines = 2, style = MaterialTheme.typography.labelSmall)
+                                                    Text(if (activeFolderPath == folder) "Sedang dibuka" else "Buka folder",
+                                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
