@@ -17,7 +17,9 @@ data class TransferRecord(
     val totalBytes: Long,
     val updatedAt: Long,
     val error: String?,
-    val remoteFileId: Int? = null
+    val remoteFileId: Int? = null,
+    val sourcePath: String? = null,
+    val mimeType: String? = null
 )
 
 /**
@@ -25,7 +27,7 @@ data class TransferRecord(
  * contents, Telegram credentials, OTPs, or session material.
  */
 class TransferHistoryStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "tdse_transfer_history.db", null, 2) {
+    SQLiteOpenHelper(context.applicationContext, "tdse_transfer_history.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -38,7 +40,9 @@ class TransferHistoryStore(context: Context) :
                 total_bytes INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
                 error TEXT,
-                remote_file_id INTEGER
+                remote_file_id INTEGER,
+                source_path TEXT,
+                mime_type TEXT
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX transfers_updated_idx ON transfers(updated_at DESC)")
@@ -47,6 +51,10 @@ class TransferHistoryStore(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE transfers ADD COLUMN remote_file_id INTEGER")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE transfers ADD COLUMN source_path TEXT")
+            db.execSQL("ALTER TABLE transfers ADD COLUMN mime_type TEXT")
         }
     }
 
@@ -71,6 +79,17 @@ class TransferHistoryStore(context: Context) :
             else put("remote_file_id", remoteFileId)
         }
         writableDatabase.update("transfers", values, "id = ?", arrayOf(id.toString()))
+    }
+
+
+    @Synchronized
+    fun updateUploadSource(id: Long, sourcePath: String?, mimeType: String?) {
+        val values = ContentValues().apply {
+            if (sourcePath.isNullOrBlank()) putNull("source_path") else put("source_path", sourcePath)
+            if (mimeType.isNullOrBlank()) putNull("mime_type") else put("mime_type", mimeType)
+        }
+        writableDatabase.update("transfers", values, "id = ? AND direction = ?",
+            arrayOf(id.toString(), TransferDirection.UPLOAD.name))
     }
 
     @Synchronized
@@ -103,7 +122,9 @@ class TransferHistoryStore(context: Context) :
                     totalBytes = cursor.getLong(cursor.getColumnIndexOrThrow("total_bytes")),
                     updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow("updated_at")),
                     error = cursor.getString(cursor.getColumnIndexOrThrow("error")),
-                    remoteFileId = cursor.getColumnIndex("remote_file_id").takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getInt(it) }
+                    remoteFileId = cursor.getColumnIndex("remote_file_id").takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getInt(it) },
+                    sourcePath = cursor.getColumnIndex("source_path").takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getString(it) },
+                    mimeType = cursor.getColumnIndex("mime_type").takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getString(it) }
                 )
             }
         }
