@@ -126,6 +126,7 @@ class MainActivity : FragmentActivity() {
                 savedApiId = savedApiId,
                 apiHashSaved = runCatching { !secretVault.get("telegram.api_hash").isNullOrBlank() }.getOrDefault(false),
                 savedMessagesReady = savedMessagesChatId != 0L,
+                savedMessagesChatId = savedMessagesChatId,
                 remoteFiles = remoteFiles,
                 fullPhotoPreviewPath = fullPhotoPreviewPath,
                 fullVideoPreviewPath = fullVideoPreviewPath,
@@ -215,6 +216,17 @@ class MainActivity : FragmentActivity() {
                             ?: error("Mesin Telegram belum siap")
                         transferMessage = "Menghapus ${files.size} file dari ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}…"
                     }.onFailure { errorMessage = it.message ?: "Penghapusan gagal" }
+                },
+                onTransferFile = { file, destinationChatId, move ->
+                    runCatching {
+                        engine?.transferMessages(file.chatId, destinationChatId, listOf(file.messageId), move) { success, message ->
+                            runOnUiThread {
+                                if (success) transferMessage = if (move) "File dipindahkan ke folder tujuan" else "File disalin ke folder tujuan"
+                                else errorMessage = message ?: "Operasi file gagal"
+                                if (success && move) remoteFiles = remoteFiles.filterNot { it.messageId == file.messageId }
+                            }
+                        } ?: error("Mesin Telegram belum siap")
+                    }.onFailure { errorMessage = it.message ?: "Operasi file gagal" }
                 }
             )
         }
@@ -828,6 +840,7 @@ private fun TdseHome(
     savedApiId: String,
     apiHashSaved: Boolean,
     savedMessagesReady: Boolean,
+    savedMessagesChatId: Long,
     remoteFiles: List<RemoteFile>,
     fullPhotoPreviewPath: String?,
     fullVideoPreviewPath: String?,
@@ -861,7 +874,8 @@ private fun TdseHome(
     onPreviewPhoto: (RemoteFile) -> Unit,
     onPreviewVideo: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
-    onDelete: (List<RemoteFile>) -> Unit
+    onDelete: (List<RemoteFile>) -> Unit,
+    onTransferFile: (RemoteFile, Long, Boolean) -> Unit
 ) {
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
     var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
@@ -873,6 +887,8 @@ private fun TdseHome(
     var newestFirst by remember { mutableStateOf(true) }
     var sortMode by remember { mutableStateOf("Terbaru") }
     var detailFile by remember { mutableStateOf<RemoteFile?>(null) }
+    var pendingTransferFile by remember { mutableStateOf<RemoteFile?>(null) }
+    var pendingMoveMode by remember { mutableStateOf(false) }
     var selectedMessageIds by remember { mutableStateOf(setOf<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var gridMode by remember { mutableStateOf(false) }
@@ -1177,6 +1193,8 @@ private fun TdseHome(
                                     if (file.dateUnix > 0L) Text("Tanggal: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L))}")
                                     if (file.caption.isNotBlank()) Text("Keterangan: ${file.caption}")
                                     Text("Lokasi: ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}")
+                                    TextButton(onClick = { pendingTransferFile = file; pendingMoveMode = false; detailFile = null }) { Text("Salin ke folder…") }
+                                    TextButton(onClick = { pendingTransferFile = file; pendingMoveMode = true; detailFile = null }) { Text("Pindahkan ke folder…") }
                                 }
                             },
                             confirmButton = { androidx.compose.material3.TextButton(onClick = { onDownload(file); detailFile = null }) { Text("Unduh") } },
@@ -1184,7 +1202,30 @@ private fun TdseHome(
                         )
                     }
 
-                    if (previewImagePath != null)
+                    if (pendingTransferFile != null) {
+                        val sourceFile = pendingTransferFile!!
+                        androidx.compose.ui.window.Dialog(onDismissRequest = { pendingTransferFile = null }) {
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(if (pendingMoveMode) "Pindahkan file ke…" else "Salin file ke…", style = MaterialTheme.typography.titleMedium)
+                                    Text("File: ${sourceFile.fileName}", style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = {
+                                        if (sourceFile.chatId != savedMessagesChatId) onTransferFile(sourceFile, savedMessagesChatId, pendingMoveMode)
+                                        pendingTransferFile = null
+                                    }, enabled = sourceFile.chatId != 0L && sourceFile.chatId != savedMessagesChatId) { Text("Pesan Tersimpan") }
+                                    folderChannels.toSortedMap().forEach { (path, chatId) ->
+                                        TextButton(onClick = {
+                                            if (sourceFile.chatId != chatId) onTransferFile(sourceFile, chatId, pendingMoveMode)
+                                            pendingTransferFile = null
+                                        }, modifier = Modifier.fillMaxWidth(), enabled = sourceFile.chatId != chatId) { Text(path) }
+                                    }
+                                    TextButton(onClick = { pendingTransferFile = null }, modifier = Modifier.fillMaxWidth()) { Text("Batal") }
+                                }
+                            }
+                        }
+                    }
+
+                    if (previewImagePath != null) {
                         val previewBitmap = remember(previewImagePath) {
                             previewImagePath?.let { path ->
                                 runCatching { decodePreviewBitmap(path, 1600)?.asImageBitmap() }.getOrNull()
