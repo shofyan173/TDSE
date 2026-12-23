@@ -382,8 +382,8 @@ class TdlibEngine(
             "updateMessageSendSucceeded" -> {
                 val message = update.optJSONObject("message")
                 if (message != null) {
-                    val path = uploadPathFromMessage(message)
                     val fileId = uploadFileIdFromMessage(message)
+                    val path = uploadPathFromMessage(message) ?: uploadFilePaths.remove(fileId)
                     if (!path.isNullOrBlank() && fileId > 0) uploadFilePaths[fileId] = path
                     if (!path.isNullOrBlank()) {
                         uploadRequestPaths.entries.removeIf { it.value == path }
@@ -424,7 +424,6 @@ class TdlibEngine(
                 }
                 if (local?.optBoolean("is_uploading_completed") == true) {
                     listener.onUploadCompleted(file.optInt("id"), localPath)
-                    uploadFilePaths.remove(file.optInt("id"))
                 }
             }
             "messages" -> {
