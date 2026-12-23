@@ -998,6 +998,23 @@ private fun TdseHome(
                         }
                     }
 
+                    if (authorizationState == "authorizationStateReady" && selectedPage == 1) {
+                        Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Folder Telegram", style = MaterialTheme.typography.titleMedium)
+                                Text("Setiap folder memiliki satu channel Telegram privat. Channel yang sudah dibuat akan digunakan kembali.", style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Nama folder baru") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
+                                if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
+                                folderChannels.toSortedMap().forEach { (folder, chatId) ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(folder, modifier = Modifier.weight(1f))
+                                        Text("Channel aktif", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (savedMessagesReady && selectedPage == 1) {
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
