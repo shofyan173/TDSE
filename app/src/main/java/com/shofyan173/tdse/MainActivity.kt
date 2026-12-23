@@ -236,6 +236,11 @@ class MainActivity : FragmentActivity() {
                 }
             )
         }
+        // Reuse saved credentials and the persistent TDLib session on every launch.
+        val hasSavedApiHash = runCatching { !secretVault.get("telegram.api_hash").isNullOrBlank() }.getOrDefault(false)
+        if (savedApiId.isNotBlank() && hasSavedApiHash) {
+            window.decorView.post { if (engine == null && !logoutRequested) connectTelegram(savedApiId, "") }
+        }
     }
 
     private fun beginRemoteRename(file: RemoteFile, requestedName: String) {
@@ -443,6 +448,19 @@ class MainActivity : FragmentActivity() {
                                 }
                             } ?: error("Mesin Telegram belum siap")
                         }.onFailure { errorMessage = it.message ?: "File baru terkirim, tetapi file lama gagal dihapus." }
+                    }
+                }
+                override fun onUploadProgress(localPath: String, uploaded: Long, total: Long) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
+                        val historyId = uploadHistoryByPath[canonicalPath] ?: uploadHistoryByPath[localPath]
+                        if (historyId != null) {
+                            transferHistory.update(historyId, TransferState.RUNNING, uploaded, total)
+                            refreshTransferHistory()
+                            val percent = if (total > 0L) (uploaded * 100L / total).coerceIn(0L, 100L) else 0L
+                            transferMessage = "Mengunggah " + File(localPath).name + ": " + percent + "% · " + android.text.format.Formatter.formatFileSize(this@MainActivity, uploaded) + " / " + android.text.format.Formatter.formatFileSize(this@MainActivity, total)
+                        }
                     }
                 }
                 override fun onUploadCompleted(fileId: Int, localPath: String?) {
@@ -957,7 +975,7 @@ private fun TdseHome(
     var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFolderName by remember { mutableStateOf("") }
     var newFolderName by remember { mutableStateOf("") }
-    var selectedPage by remember { mutableIntStateOf(0) }
+    var selectedPage by remember { mutableIntStateOf(1) }
     var fileSearch by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("Semua") }
     var newestFirst by remember { mutableStateOf(true) }
@@ -1032,8 +1050,8 @@ private fun TdseHome(
                 } else {
                     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Telegram Drive Secure Edition", style = MaterialTheme.typography.titleLarge)
-                            Text("Klien Telegram mandiri dengan penyimpanan lokal terenkripsi.")
+                            Text("TDSE Drive", style = MaterialTheme.typography.titleLarge)
+                            Text("Kelola file dan folder Telegram dalam satu ruang kerja.")
                             Text("Koneksi: $connectionState", style = MaterialTheme.typography.labelMedium)
                             Text("Status: $authorizationState", style = MaterialTheme.typography.bodySmall)
                         }
@@ -1048,11 +1066,8 @@ private fun TdseHome(
                             modifier = Modifier.fillMaxWidth().padding(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Button(onClick = { selectedPage = 0 }, modifier = Modifier.weight(1f)) {
-                                Text("Transfer")
-                            }
                             Button(onClick = { selectedPage = 1 }, modifier = Modifier.weight(1f)) {
-                                Text("File")
+                                Text("Drive")
                             }
                             Button(onClick = { selectedPage = 2 }, modifier = Modifier.weight(1f)) {
                                 Text("API")
@@ -1128,6 +1143,77 @@ private fun TdseHome(
                     if (errorMessage.isNotBlank()) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                             Text(errorMessage, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+
+
+                    if (selectedPage == 1) {
+                        Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Tambah file ke Drive", style = MaterialTheme.typography.titleMedium)
+                                Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                                    androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
+                                    Text(" Upload file")
+                                }
+                                Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                                    androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
+                                    Text(" Upload folder")
+                                }
+                                if (selectedUris.isNotEmpty()) {
+                                    Text("\${selectedUris.size} file dipilih", style = MaterialTheme.typography.bodySmall)
+                                    Button(
+                                        onClick = { onUpload(selectedUris); selectedUris = emptyList() },
+                                        enabled = authorizationState == "authorizationStateReady",
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Mulai upload file") }
+                                }
+                                if (selectedFolderUri != null) {
+                                    Text("Folder dipilih: \$selectedFolderName", style = MaterialTheme.typography.bodySmall)
+                                    Button(
+                                        onClick = {
+                                            selectedFolderUri?.let(onUploadFolder)
+                                            selectedFolderUri = null
+                                            selectedFolderName = ""
+                                        },
+                                        enabled = authorizationState == "authorizationStateReady",
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Mulai upload folder") }
+                                }
+                                if (transferMessage.isNotBlank()) Text(transferMessage, style = MaterialTheme.typography.bodySmall)
+                                val uploads = transferHistoryRecords.filter { it.direction == TransferDirection.UPLOAD }.take(8)
+                                if (uploads.isNotEmpty()) {
+                                    Text("Progres upload", style = MaterialTheme.typography.titleSmall)
+                                    uploads.forEach { record ->
+                                        val percent = if (record.totalBytes > 0L) (record.transferredBytes * 100L / record.totalBytes).coerceIn(0L, 100L) else 0L
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(record.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                            androidx.compose.material3.LinearProgressIndicator(
+                                                progress = { if (record.state == TransferState.COMPLETED) 1f else percent / 100f },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(
+                                                    "\$percent% · \${android.text.format.Formatter.formatFileSize(context, record.transferredBytes)} / \${android.text.format.Formatter.formatFileSize(context, record.totalBytes)}",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                                Text(
+                                                    when (record.state) {
+                                                        TransferState.COMPLETED -> "Selesai"
+                                                        TransferState.FAILED -> "Gagal"
+                                                        TransferState.CANCELLED -> "Dibatalkan"
+                                                        TransferState.QUEUED -> "Antrean"
+                                                        else -> "Mengunggah"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                            if (record.state == TransferState.FAILED) {
+                                                TextButton(onClick = { onRetryUpload(record) }) { Text("Coba lagi") }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
