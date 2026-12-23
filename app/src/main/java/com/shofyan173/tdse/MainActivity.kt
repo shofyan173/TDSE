@@ -80,6 +80,8 @@ class MainActivity : FragmentActivity() {
     private var transferMessage by mutableStateOf("")
     private var savedApiId by mutableStateOf("")
     private var savedMessagesChatId by mutableStateOf(0L)
+    private val folderChannelMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private var folderChannelEntries by mutableStateOf<Map<String, Long>>(emptyMap())
     private var remoteFiles by mutableStateOf(emptyList<RemoteFile>())
     private var historyOldestMessageId by mutableStateOf(0L)
     private var historyHasMore by mutableStateOf(false)
@@ -105,6 +107,7 @@ class MainActivity : FragmentActivity() {
         lockState = AppLockState(this)
         secretVault = SecretVault(this)
         transferHistory = TransferHistoryStore(this)
+        restoreFolderChannels()
         restoreRetryableUploads()
         refreshTransferHistory()
         unlockedState = !lockState.enabled
@@ -163,6 +166,8 @@ class MainActivity : FragmentActivity() {
                 onRefresh = { refreshHistory() },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onUploadFolder = { uri -> uploadSelectedFolder(uri) },
+                folderChannels = folderChannelEntries,
+                onCreateFolder = { name -> createFolderChannel(name) },
                 onPreviewPhoto = { file ->
                     runCatching {
                         require(file.mediaType == "messagePhoto") { "Pratinjau penuh hanya tersedia untuk foto." }
@@ -480,6 +485,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private data class FolderUploadSource(val uri: Uri, val relativePath: String)
+    private data class FolderUploadPlan(val sources: List<FolderUploadSource>, val folderPaths: List<String>)
 
     private fun uploadSelectedFiles(uris: List<Uri>) {
         uploadSources(uris.map { FolderUploadSource(it, "") })
@@ -501,10 +507,11 @@ class MainActivity : FragmentActivity() {
             }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Tidak dapat menyiapkan folder." } }
         }.start()
     }
-    private fun collectFolderFiles(treeUri: Uri): List<FolderUploadSource> {
+    private fun collectFolderFiles(treeUri: Uri): FolderUploadPlan {
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val rootName = rootId.substringAfterLast(':').ifBlank { "Folder" }
         val result = mutableListOf<FolderUploadSource>()
+        val folderPaths = linkedSetOf(rootName)
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -523,6 +530,7 @@ class MainActivity : FragmentActivity() {
                     val mime = cursor.getString(mimeColumn).orEmpty()
                     val relativePath = "$parentPath/$childName"
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        folderPaths += relativePath
                         walk(childId, relativePath, depth + 1)
                     } else {
                         result += FolderUploadSource(
@@ -534,10 +542,10 @@ class MainActivity : FragmentActivity() {
             } ?: error("Penyedia dokumen tidak dapat membaca isi folder.")
         }
         walk(rootId, rootName, 0)
-        return result
+        return FolderUploadPlan(result, folderPaths.toList())
     }
 
-    private fun uploadSources(sources: List<FolderUploadSource>) {
+    private fun uploadSources(sources: List<FolderUploadSource>, folderChannels: Map<String, Long>? = null) {
         if (logoutRequested) return
         if (savedMessagesChatId == 0L || sources.isEmpty()) {
             errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
@@ -564,7 +572,7 @@ class MainActivity : FragmentActivity() {
                     retryableUploads[historyId] = target.canonicalPath to mimeType
                     runOnUiThread { refreshTransferHistory(); transferMessage = "Mengunggah: $name" }
                     try {
-                        engine?.uploadMedia(target.absolutePath, mimeType, source.relativePath.take(900))
+                        engine?.uploadMedia(target.absolutePath, mimeType, source.relativePath.take(900), if (folderChannels == null) savedMessagesChatId else folderChannels[source.relativePath.substringBeforeLast("/") ] ?: error("Channel folder tidak ditemukan"))
                             ?: error("Mesin Telegram belum siap")
                     } catch (error: Throwable) {
                         transferHistory.update(historyId, TransferState.FAILED, 0L, target.length(), error.message ?: "Unggah gagal")
@@ -577,6 +585,53 @@ class MainActivity : FragmentActivity() {
         }.start()
     }
 
+    private fun restoreFolderChannels() {
+        val stored = getSharedPreferences("tdse_folder_channels", MODE_PRIVATE).getString("channels", "{}").orEmpty()
+        runCatching {
+            val json = org.json.JSONObject(stored)
+            json.keys().forEach { key -> json.optLong(key).takeIf { it != 0L }?.let { folderChannelMap[key] = it } }
+        }
+        folderChannelEntries = folderChannelMap.toMap()
+    }
+
+    private fun persistFolderChannel(path: String, chatId: Long) {
+        folderChannelMap[path] = chatId
+        val json = org.json.JSONObject()
+        folderChannelMap.forEach { (folder, id) -> json.put(folder, id) }
+        getSharedPreferences("tdse_folder_channels", MODE_PRIVATE).edit().putString("channels", json.toString()).apply()
+        runOnUiThread { folderChannelEntries = folderChannelMap.toMap() }
+    }
+
+    private fun ensureFolderChannel(path: String): Long {
+        folderChannelMap[path]?.let { return it }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var createdId = 0L
+        var failure: String? = null
+        val title = path.substringAfterLast("/").take(128).ifBlank { "Folder" }
+        engine?.createPrivateChannel(title, "TDSE folder: $path") { id, error ->
+            createdId = id ?: 0L
+            failure = error
+            if (createdId != 0L) persistFolderChannel(path, createdId)
+            latch.countDown()
+        } ?: error("Mesin Telegram belum siap")
+        if (!latch.await(90, java.util.concurrent.TimeUnit.SECONDS)) error("Waktu pembuatan channel habis: $path")
+        if (createdId == 0L) error(failure ?: "Gagal membuat channel: $path")
+        return createdId
+    }
+
+    private fun createFolderChannel(name: String) {
+        val clean = name.trim().take(128)
+        if (clean.isBlank()) { errorMessage = "Nama folder tidak boleh kosong."; return }
+        if (authorizationState != "authorizationStateReady") { errorMessage = "Hubungkan Telegram terlebih dahulu."; return }
+        if (folderChannelMap.containsKey(clean)) { errorMessage = "Folder/channel sudah ada."; return }
+        transferMessage = "Membuat channel Telegram: $clean"
+        engine?.createPrivateChannel(clean, "TDSE folder: $clean") { id, error ->
+            if (id != null && id != 0L) {
+                persistFolderChannel(clean, id)
+                runOnUiThread { transferMessage = "Folder $clean berhasil dibuat di TDSE dan Telegram." }
+            } else runOnUiThread { errorMessage = error ?: "Gagal membuat channel Telegram." }
+        } ?: run { errorMessage = "Mesin Telegram belum siap." }
+    }
     private fun cancelDownload(record: TransferRecord) {
         if (record.direction != TransferDirection.DOWNLOAD || record.state != TransferState.RUNNING) return
         val fileId = retryableDownloads[record.id] ?: record.remoteFileId
@@ -764,6 +819,8 @@ private fun TdseHome(
     onRefresh: () -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onUploadFolder: (Uri) -> Unit,
+    folderChannels: Map<String, Long>,
+    onCreateFolder: (String) -> Unit,
     onPreviewPhoto: (RemoteFile) -> Unit,
     onPreviewVideo: (RemoteFile) -> Unit,
     onDownload: (RemoteFile) -> Unit,
@@ -772,6 +829,7 @@ private fun TdseHome(
     var selectedUris by remember { mutableStateOf(emptyList<Uri>()) }
     var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFolderName by remember { mutableStateOf("") }
+    var newFolderName by remember { mutableStateOf("") }
     var selectedPage by remember { mutableIntStateOf(0) }
     var fileSearch by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("Semua") }
