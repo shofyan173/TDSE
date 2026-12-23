@@ -486,24 +486,21 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun uploadSelectedFolder(treeUri: Uri) {
-        if (logoutRequested || savedMessagesChatId == 0L) {
-            errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
+        if (logoutRequested || authorizationState != "authorizationStateReady") {
+            errorMessage = "Hubungkan akun Telegram terlebih dahulu."
             return
         }
         Thread {
-            runCatching { collectFolderFiles(treeUri) }
-                .onSuccess { sources ->
-                    if (sources.isEmpty()) {
-                        runOnUiThread { errorMessage = "Folder kosong atau tidak berisi file yang dapat dibaca." }
-                    } else {
-                        runOnUiThread { transferMessage = "Menyiapkan ${sources.size} file dari folder…" }
-                        uploadSources(sources)
-                    }
-                }
-                .onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Tidak dapat membaca folder." } }
+            runCatching {
+                val plan = collectFolderFiles(treeUri)
+                require(plan.sources.isNotEmpty()) { "Folder kosong atau tidak berisi file yang dapat dibaca." }
+                runOnUiThread { transferMessage = "Membuat/memeriksa ${plan.folderPaths.size} channel folder…" }
+                val channels = linkedMapOf<String, Long>()
+                plan.folderPaths.sortedBy { it.count { ch -> ch == '/' } }.forEach { path -> channels[path] = ensureFolderChannel(path) }
+                uploadSources(plan.sources, channels)
+            }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Tidak dapat menyiapkan folder." } }
         }.start()
     }
-
     private fun collectFolderFiles(treeUri: Uri): List<FolderUploadSource> {
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val rootName = rootId.substringAfterLast(':').ifBlank { "Folder" }
