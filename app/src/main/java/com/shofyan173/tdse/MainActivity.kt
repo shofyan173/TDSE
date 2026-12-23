@@ -480,9 +480,11 @@ class MainActivity : FragmentActivity() {
                             val historyId = uploadHistoryByPath.remove(uploaded.path)
                                 ?: uploadHistoryByPath.remove(localPath)
                             historyId?.let {
+                                val previous = transferHistory.recent(500).firstOrNull { record -> record.id == it }
+                                val total = previous?.totalBytes ?: uploaded.length()
                                 retryableUploads.remove(it)
                                 transferHistory.updateUploadSource(it, null, null)
-                                transferHistory.update(it, TransferState.COMPLETED)
+                                transferHistory.update(it, TransferState.COMPLETED, total, total)
                                 refreshTransferHistory()
                             }
                             transferMessage = "Unggah selesai"
@@ -501,7 +503,7 @@ class MainActivity : FragmentActivity() {
                         if (historyId != null) {
                             val record = transferHistory.recent(500).firstOrNull { it.id == historyId }
                             val total = record?.totalBytes ?: runCatching { File(localPath).length() }.getOrDefault(0L)
-                            transferHistory.update(historyId, TransferState.FAILED, 0L, total, message)
+                            transferHistory.update(historyId, TransferState.FAILED, record?.transferredBytes ?: 0L, total, message)
                             refreshTransferHistory()
                         }
                         errorMessage = "Unggahan gagal: $message"
