@@ -76,6 +76,7 @@ class TdlibEngine(
     private val downloadRequestFiles = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val pendingChannelCreates = java.util.concurrent.ConcurrentHashMap<Long, (Long?, String?) -> Unit>()
     private val pendingMessageTransfers = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
+    private val pendingMoveDeletes = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     fun start() {
@@ -187,24 +188,21 @@ class TdlibEngine(
         pendingMessageTransfers[requestId] = { success, error ->
             if (success && move) {
                 runCatching {
-                    send(JSONObject().put("@type", "deleteMessages")
+                    val deleteId = send(JSONObject().put("@type", "deleteMessages")
                         .put("chat_id", fromChatId)
                         .put("message_ids", JSONArray(ids))
                         .put("revoke", true))
+                    pendingMoveDeletes[deleteId] = callback
                 }.onFailure { callback(false, it.message ?: "Salinan berhasil, tetapi file asal gagal dihapus") }
-                    .onSuccess { callback(true, null) }
             } else callback(success, error)
         }
         val request = JSONObject()
             .put("@type", "forwardMessages")
             .put("chat_id", toChatId)
+            .put("topic_id", JSONObject.NULL)
             .put("from_chat_id", fromChatId)
             .put("message_ids", JSONArray(ids))
-            .put("options", JSONObject()
-                .put("@type", "messageSendOptions")
-                .put("disable_notification", true)
-                .put("from_background", true)
-                .put("protect_content", false))
+            .put("options", JSONObject.NULL)
             .put("send_copy", true)
             .put("remove_caption", false)
             .put("@extra", requestId)
@@ -346,7 +344,9 @@ class TdlibEngine(
         }
         when (updateType) {
             "ok" -> {
-                uploadRequestPaths.remove(update.optLong("@extra", -2L))
+                val requestId = update.optLong("@extra", -2L)
+                pendingMoveDeletes.remove(requestId)?.invoke(true, null)
+                uploadRequestPaths.remove(requestId)
                 if (update.optLong("@extra", -2L) == deleteRequestId) {
                     listener.onMessagesDeleted(deleteMessageIds)
                     deleteMessageIds = emptyList()
@@ -355,8 +355,9 @@ class TdlibEngine(
             }
             "error" -> {
                 val requestId = update.optLong("@extra", -2L)
-                pendingMessageTransfers.remove(requestId)?.invoke(false,
-                    update.optString("message", "Telegram menolak operasi file").take(300))
+                val message = update.optString("message", "Telegram menolak operasi file").take(300)
+                pendingMessageTransfers.remove(requestId)?.invoke(false, message)
+                pendingMoveDeletes.remove(requestId)?.invoke(false, message)
             }
             "updateMessageSendFailed" -> {
                 val message = update.optJSONObject("message")
