@@ -79,6 +79,7 @@ class TdlibEngine(
     private val pendingMessageTransfers = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val pendingMessageTransferCounts = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val pendingMoveDeletes = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
+    private val pendingDeleteCallbacks = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     fun start() {
@@ -170,15 +171,31 @@ class TdlibEngine(
         downloadRequestFiles.entries.removeIf { it.value == fileId }
     }
 
-    fun deleteMessages(chatId: Long, messageIds: List<Long>) {
+    fun deleteMessages(chatId: Long, messageIds: List<Long>, callback: ((Boolean, String?) -> Unit)? = null) {
         require(chatId != 0L) { "Chat Telegram tidak valid" }
         val validIds = messageIds.filter { it != 0L }.distinct()
         require(validIds.isNotEmpty()) { "Pilih setidaknya satu file" }
+        val requestId = requestCounter.incrementAndGet()
         deleteMessageIds = validIds
-        deleteRequestId = send(JSONObject().put("@type", "deleteMessages")
+        deleteRequestId = requestId
+        if (callback != null) pendingDeleteCallbacks[requestId] = callback
+        val request = JSONObject()
+            .put("@type", "deleteMessages")
             .put("chat_id", chatId)
             .put("message_ids", JSONArray(validIds))
-            .put("revoke", true))
+            .put("revoke", true)
+            .put("@extra", requestId)
+        try {
+            JsonClient.send(clientId, request.toString())
+        } catch (error: Throwable) {
+            pendingDeleteCallbacks.remove(requestId)
+            if (deleteRequestId == requestId) {
+                deleteRequestId = -1
+                deleteMessageIds = emptyList()
+            }
+            callback?.invoke(false, error.message ?: "Penghapusan gagal dimulai")
+            if (callback == null) throw error
+        }
     }
 
     fun transferMessages(fromChatId: Long, toChatId: Long, messageIds: List<Long>, move: Boolean, callback: (Boolean, String?) -> Unit) {
@@ -356,6 +373,7 @@ class TdlibEngine(
             "ok" -> {
                 val requestId = update.optLong("@extra", -2L)
                 pendingMoveDeletes.remove(requestId)?.invoke(true, null)
+                pendingDeleteCallbacks.remove(requestId)?.invoke(true, null)
                 uploadRequestPaths.remove(requestId)
                 if (update.optLong("@extra", -2L) == deleteRequestId) {
                     listener.onMessagesDeleted(deleteMessageIds)
@@ -369,6 +387,7 @@ class TdlibEngine(
                 pendingMessageTransferCounts.remove(requestId)
                 pendingMessageTransfers.remove(requestId)?.invoke(false, message)
                 pendingMoveDeletes.remove(requestId)?.invoke(false, message)
+                pendingDeleteCallbacks.remove(requestId)?.invoke(false, message)
             }
             "updateMessageSendFailed" -> {
                 val message = update.optJSONObject("message")
