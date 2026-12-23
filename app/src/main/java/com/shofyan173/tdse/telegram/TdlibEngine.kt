@@ -77,6 +77,7 @@ class TdlibEngine(
     private val downloadRequestFiles = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val pendingChannelCreates = java.util.concurrent.ConcurrentHashMap<Long, (Long?, String?) -> Unit>()
     private val pendingMessageTransfers = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
+    private val pendingMessageTransferCounts = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val pendingMoveDeletes = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
@@ -183,9 +184,10 @@ class TdlibEngine(
     fun transferMessages(fromChatId: Long, toChatId: Long, messageIds: List<Long>, move: Boolean, callback: (Boolean, String?) -> Unit) {
         require(fromChatId != 0L && toChatId != 0L) { "Lokasi Telegram tidak valid" }
         require(fromChatId != toChatId) { "Pilih folder tujuan yang berbeda" }
-        val ids = messageIds.filter { it > 0L }.distinct()
+        val ids = messageIds.filter { it > 0L }.distinct().sorted()
         require(ids.isNotEmpty()) { "Pilih setidaknya satu file" }
         val requestId = requestCounter.incrementAndGet()
+        pendingMessageTransferCounts[requestId] = ids.size
         pendingMessageTransfers[requestId] = { success, error ->
             if (success && move) {
                 runCatching {
@@ -364,6 +366,7 @@ class TdlibEngine(
             "error" -> {
                 val requestId = update.optLong("@extra", -2L)
                 val message = update.optString("message", "Telegram menolak operasi file").take(300)
+                pendingMessageTransferCounts.remove(requestId)
                 pendingMessageTransfers.remove(requestId)?.invoke(false, message)
                 pendingMoveDeletes.remove(requestId)?.invoke(false, message)
             }
@@ -429,11 +432,13 @@ class TdlibEngine(
             }
             "messages" -> {
                 val messages = update.optJSONArray("messages")
-                val transferCallback = pendingMessageTransfers.remove(update.optLong("@extra", -2L))
+                val transferRequestId = update.optLong("@extra", -2L)
+                val transferCallback = pendingMessageTransfers.remove(transferRequestId)
+                val expectedCount = pendingMessageTransferCounts.remove(transferRequestId) ?: 0
                 if (transferCallback != null) {
                     val copiedCount = messages?.length() ?: 0
-                    if (copiedCount > 0) transferCallback(true, null)
-                    else transferCallback(false, "Telegram tidak mengembalikan file hasil salin")
+                    if (expectedCount > 0 && copiedCount == expectedCount) transferCallback(true, null)
+                    else transferCallback(false, "Telegram hanya menyalin $copiedCount dari $expectedCount file; file asal tidak dihapus")
                 }
                 listener.onRemoteFiles(extractFiles(messages))
                 if (update.optLong("@extra", -2L) == historyRequestId) {
