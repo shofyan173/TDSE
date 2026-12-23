@@ -70,3 +70,6 @@ A build is not considered ready until CI passes for the latest source, Telegram 
 
 - Recursive folder upload with virtual folder hierarchy stored in a versioned Telegram-side index/manifest.
 - Automatic index backup after folder/file changes and automatic restore after reinstall when the same Telegram account signs in. Telegram remains the file-content store; local DB remains a cache. Design integrity checks, versioning, conflict handling, and recovery from deleted index messages before implementation.
+
+
+Build validation rerun branch: `rebuild/google-drive-file-manager` (same implementation as PR #9, including the Kotlin scope fix after the first failed CI run).
