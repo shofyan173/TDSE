@@ -1106,7 +1106,6 @@ private fun TdseHome(
                                     }
                                 }
                                 Text("${remoteFiles.size} file", style = MaterialTheme.typography.bodySmall)
-                                }
                                 val visibleFiles = remoteFiles.filter { file ->
                                     val matchesName = file.fileName.contains(fileSearch, ignoreCase = true)
                                     val matchesCategory = when (categoryFilter) {
