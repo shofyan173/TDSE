@@ -241,7 +241,7 @@ class MainActivity : FragmentActivity() {
     private fun beginRemoteRename(file: RemoteFile, requestedName: String) {
         runCatching {
             val clean = requestedName.trim()
-                .replace('/', '_').replace('\\\\', '_').replace(':', '_')
+                .replace('/', '_').replace('\\', '_').replace(':', '_')
                 .replace('*', '_').replace('?', '_').replace('"', '_')
                 .replace('<', '_').replace('>', '_').replace('|', '_')
             require(clean.isNotBlank() && clean.length <= 180) { "Nama file harus 1–180 karakter." }
