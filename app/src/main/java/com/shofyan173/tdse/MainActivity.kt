@@ -520,7 +520,7 @@ class MainActivity : FragmentActivity() {
     }
     private fun collectFolderFiles(treeUri: Uri): FolderUploadPlan {
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
-        val rootName = rootId.substringAfterLast(':').ifBlank { "Folder" }
+        val rootName = rootId.substringAfterLast(':').substringAfterLast('/').ifBlank { "Folder" }
         val result = mutableListOf<FolderUploadSource>()
         val folderPaths = linkedSetOf(rootName)
         val columns = arrayOf(
@@ -899,7 +899,7 @@ private fun TdseHome(
         if (uri != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             selectedFolderUri = uri
-            selectedFolderName = runCatching { DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':') }.getOrDefault("Folder").ifBlank { "Folder" }
+            selectedFolderName = runCatching { DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':').substringAfterLast('/') }.getOrDefault("Folder").ifBlank { "Folder" }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
