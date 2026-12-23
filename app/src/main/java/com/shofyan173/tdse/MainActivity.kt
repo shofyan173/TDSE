@@ -871,6 +871,8 @@ private fun TdseHome(
     var fileSearch by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("Semua") }
     var newestFirst by remember { mutableStateOf(true) }
+    var sortMode by remember { mutableStateOf("Terbaru") }
+    var detailFile by remember { mutableStateOf<RemoteFile?>(null) }
     var selectedMessageIds by remember { mutableStateOf(setOf<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var gridMode by remember { mutableStateOf(false) }
@@ -1059,7 +1061,18 @@ private fun TdseHome(
                                     androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null)
                                     Text(if (activeFolderPath.isBlank()) "File Manager · Pesan Tersimpan" else "File Manager · $activeFolderPath", style = MaterialTheme.typography.titleMedium)
                                 }
-                                if (activeFolderPath.isNotBlank()) TextButton(onClick = onOpenSavedMessages) { Text("Kembali ke Pesan Tersimpan") }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = onOpenSavedMessages) { Text("Drive") }
+                                    if (activeFolderPath.isNotBlank()) {
+                                        activeFolderPath.split('/').fold("") { parent, segment ->
+                                            val path = if (parent.isBlank()) segment else "${parent}/${segment}"
+                                            Text("/", style = MaterialTheme.typography.bodySmall)
+                                            TextButton(onClick = { folderChannels[path]?.let { onOpenFolder(path, it) } }) { Text(segment) }
+                                            path
+                                        }
+                                    }
+                                }
+                                Text("Penyimpanan Telegram · ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}", style = MaterialTheme.typography.bodySmall)
                                 Text("Daftar ini membaca file langsung dari channel Telegram yang dipilih.", style = MaterialTheme.typography.bodySmall)
                                 if (activeFolderPath.isBlank()) Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1068,12 +1081,15 @@ private fun TdseHome(
                                         androidx.compose.material3.FilterChip(selected = categoryFilter == category, onClick = { categoryFilter = category }, label = { Text(category) })
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    TextButton(onClick = { newestFirst = !newestFirst }) { Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑") }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(onClick = { gridMode = !gridMode }) { Text(if (gridMode) "Tampilan list" else "Tampilan grid") }
-                                        Text("${remoteFiles.size} file")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Urutkan", style = MaterialTheme.typography.labelMedium)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        TextButton(onClick = { sortMode = when (sortMode) { "Terbaru" -> "Nama"; "Nama" -> "Ukuran"; else -> "Terbaru" } }) { Text(sortMode) }
+                                        TextButton(onClick = { newestFirst = !newestFirst }) { Text(if (newestFirst) "↓" else "↑") }
+                                        TextButton(onClick = { gridMode = !gridMode }) { Text(if (gridMode) "Daftar" else "Grid") }
                                     }
+                                }
+                                Text("${remoteFiles.size} file", style = MaterialTheme.typography.bodySmall)
                                 }
                                 val visibleFiles = remoteFiles.filter { file ->
                                     val matchesName = file.fileName.contains(fileSearch, ignoreCase = true)
@@ -1085,7 +1101,14 @@ private fun TdseHome(
                                         else -> true
                                     }
                                     matchesName && matchesCategory
-                                }.let { list -> if (newestFirst) list.sortedByDescending { it.messageId } else list.sortedBy { it.messageId } }
+}.let { list ->
+                                    val ordered = when (sortMode) {
+                                        "Nama" -> list.sortedBy { it.fileName.lowercase() }
+                                        "Ukuran" -> list.sortedBy { it.sizeBytes }
+                                        else -> list.sortedBy { it.messageId }
+                                    }
+                                    if (newestFirst) ordered.reversed() else ordered
+                                }
                                 if (selectedMessageIds.isNotEmpty()) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("${selectedMessageIds.size} dipilih")
@@ -1126,7 +1149,10 @@ private fun TdseHome(
                                             if (file.caption.isNotBlank()) Text("Folder: ${file.caption}", style = MaterialTheme.typography.labelSmall, maxLines = 2)
                                             if (file.dateUnix > 0L) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L)), style = MaterialTheme.typography.labelSmall)
                                         }
-                                        Button(onClick = { onDownload(file) }) { Text("Unduh") }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            TextButton(onClick = { detailFile = file }) { Text("Detail") }
+                                            TextButton(onClick = { onDownload(file) }) { Text("Unduh") }
+                                        }
                                     }
                                     androidx.compose.material3.HorizontalDivider()
                                 }
@@ -1138,7 +1164,27 @@ private fun TdseHome(
                             }
                         }
                     }
-                    if (previewImagePath != null) {
+                    if (detailFile != null) {
+                        val file = detailFile!!
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { detailFile = null },
+                            title = { Text(file.fileName, maxLines = 2) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Jenis: ${file.mediaType.removePrefix("message")}")
+                                    Text("Ukuran: ${android.text.format.Formatter.formatFileSize(context, file.sizeBytes)}")
+                                    Text("ID pesan: ${file.messageId}")
+                                    if (file.dateUnix > 0L) Text("Tanggal: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.dateUnix * 1000L))}")
+                                    if (file.caption.isNotBlank()) Text("Keterangan: ${file.caption}")
+                                    Text("Lokasi: ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}")
+                                }
+                            },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = { onDownload(file); detailFile = null }) { Text("Unduh") } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { detailFile = null }) { Text("Tutup") } }
+                        )
+                    }
+
+                    if (previewImagePath != null)
                         val previewBitmap = remember(previewImagePath) {
                             previewImagePath?.let { path ->
                                 runCatching { decodePreviewBitmap(path, 1600)?.asImageBitmap() }.getOrNull()
