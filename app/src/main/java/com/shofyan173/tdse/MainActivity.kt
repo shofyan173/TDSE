@@ -434,9 +434,12 @@ class MainActivity : FragmentActivity() {
                         val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
                         val oldFile = renameOldByUploadPath.remove(canonicalPath) ?: return@runOnUiThread
                         runCatching {
-                            engine?.deleteMessages(oldFile.chatId, listOf(oldFile.messageId))
-                                ?: error("Mesin Telegram belum siap")
-                            transferMessage = "Nama file berhasil diganti menjadi ${File(localPath).name}"
+                            engine?.deleteMessages(oldFile.chatId, listOf(oldFile.messageId)) { deleted, message ->
+                                runOnUiThread {
+                                    if (deleted) transferMessage = "Nama file berhasil diganti menjadi ${File(localPath).name}"
+                                    else errorMessage = "File baru terkirim, tetapi file lama belum terhapus: ${message ?: "alasan tidak diketahui"}"
+                                }
+                            } ?: error("Mesin Telegram belum siap")
                         }.onFailure { errorMessage = it.message ?: "File baru terkirim, tetapi file lama gagal dihapus." }
                     }
                 }
