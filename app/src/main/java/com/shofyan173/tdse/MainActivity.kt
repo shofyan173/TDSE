@@ -247,6 +247,8 @@ class MainActivity : FragmentActivity() {
             authorizationState = "Menunggu status otorisasi"
             errorMessage = ""
             savedMessagesChatId = 0L
+            activeFolderChatId = 0L
+            activeFolderPath = ""
             remoteFiles = emptyList()
             historyOldestMessageId = 0L
             historyHasMore = false
@@ -618,7 +620,7 @@ class MainActivity : FragmentActivity() {
         engine?.createPrivateChannel(title, "TDSE folder: $path") { id, error ->
             createdId = id ?: 0L
             failure = error
-            if (createdId != 0L) persistFolderChannel(path, createdId)
+            if (createdId != 0L) { persistFolderChannel(path, createdId); engine?.registerFolderChannels(listOf(createdId)) }
             latch.countDown()
         } ?: error("Mesin Telegram belum siap")
         if (!latch.await(90, java.util.concurrent.TimeUnit.SECONDS)) error("Waktu pembuatan channel habis: $path")
