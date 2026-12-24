@@ -1402,9 +1402,17 @@ private fun TdseHome(
                                         globalSearchResults = emptyList()
                                         globalSearchMessage = "Mencari hingga 500 pesan terbaru di setiap lokasi Telegram…"
                                         onSearchAll(globalSearchText) { results, error ->
-                                            globalSearchResults = results
+                                            globalSearchResults = results.filter { file ->
+                                                when (categoryFilter) {
+                                                    "Foto" -> file.mediaType == "messagePhoto"
+                                                    "Video" -> file.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")
+                                                    "Audio" -> file.mediaType in setOf("messageAudio", "messageVoiceNote")
+                                                    "Dokumen" -> file.mediaType == "messageDocument"
+                                                    else -> true
+                                                }
+                                            }
                                             globalSearchBusy = false
-                                            globalSearchMessage = if (error == null) "Ditemukan ${results.size} file." else "Pencarian selesai sebagian: ${results.size} file. $error"
+                                            globalSearchMessage = if (error == null) "Ditemukan ${globalSearchResults.size} file." else "Pencarian selesai sebagian: ${globalSearchResults.size} file. $error"
                                         }
                                     },
                                     enabled = globalSearchText.isNotBlank() && !globalSearchBusy && authorizationState == "authorizationStateReady",
