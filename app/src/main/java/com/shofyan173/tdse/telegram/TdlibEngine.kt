@@ -184,7 +184,9 @@ class TdlibEngine(
         val chats = chatIds.filter { it != 0L }.distinct()
         require(chats.isNotEmpty()) { "Belum ada lokasi penyimpanan Telegram yang tersedia." }
         val batch = GlobalSearchBatch(cleanQuery, java.util.concurrent.atomic.AtomicInteger(chats.size), callback = callback)
-        chats.forEach { chatId -> sendGlobalSearchPage(batch, chatId, 0L, 5) }
+        // Search up to 5,000 recent messages per storage chat; older items remain
+        // reachable through the folder's normal history pagination.
+        chats.forEach { chatId -> sendGlobalSearchPage(batch, chatId, 0L, 50) }
     }
 
     private fun sendGlobalSearchPage(batch: GlobalSearchBatch, chatId: Long, fromMessageId: Long, pagesLeft: Int) {
@@ -350,7 +352,7 @@ class TdlibEngine(
         }
     }
 
-    /** Scan Saved Messages in bounded pages until a complete manifest is found. */
+    /** Scan a bounded Saved Messages window so the newest complete manifest wins. */
     fun loadDriveManifest(chatId: Long, callback: (Map<String, Long>, String?) -> Unit) {
         require(chatId != 0L) { "Saved Messages belum siap" }
         requestManifestPage(ManifestLoadState(chatId = chatId, callback = callback))
@@ -378,14 +380,13 @@ class TdlibEngine(
         if (page != null) for (i in 0 until page.length()) {
             page.optJSONObject(i)?.let { state.messages.put(it) }
         }
-        val restored = parseDriveManifest(state.messages)
-        if (restored.isNotEmpty()) {
-            state.callback(restored, null)
-            return
-        }
         val oldestId = if (count > 0) page?.optJSONObject(count - 1)?.optLong("id") ?: 0L else 0L
         if (count < 100 || oldestId == 0L || oldestId == state.fromMessageId) {
-            state.callback(emptyMap(), null)
+            state.callback(parseDriveManifest(state.messages), null)
+            return
+        }
+        if (state.pagesLeft <= 1) {
+            state.callback(parseDriveManifest(state.messages), "Batas pemulihan indeks tercapai (5.000 pesan).")
             return
         }
         state.fromMessageId = oldestId
@@ -412,6 +413,8 @@ class TdlibEngine(
             val set = sets.getOrPut(generation) { ChunkSet(count, linkedMapOf()) }
             if (set.count == count) set.parts.putIfAbsent(index, fields[4])
         }
+        var newestTimestamp = Long.MIN_VALUE
+        var newestManifest: Map<String, Long> = emptyMap()
         for (set in sets.values) {
             if (set.parts.size != set.count) continue
             val encoded = (0 until set.count).joinToString("") { set.parts[it].orEmpty() }
@@ -419,6 +422,8 @@ class TdlibEngine(
             val json = runCatching { JSONObject(jsonText) }.getOrNull() ?: continue
             if (json.optInt("version") != 1) continue
             val folders = json.optJSONArray("folders") ?: continue
+            val timestamp = json.optLong("updated_at", 0L)
+            if (timestamp < newestTimestamp) continue
             val restored = linkedMapOf<String, Long>()
             for (i in 0 until folders.length()) {
                 val entry = folders.optJSONObject(i) ?: continue
@@ -426,9 +431,10 @@ class TdlibEngine(
                 val id = entry.optLong("chat_id")
                 if (path.isNotBlank() && id != 0L) restored[path] = id
             }
-            return restored
+            newestTimestamp = timestamp
+            newestManifest = restored
         }
-        return emptyMap()
+        return newestManifest
     }
 
     private fun isStorageChat(chatId: Long): Boolean = chatId == savedMessagesChatId || folderChannelChatIds.contains(chatId)
