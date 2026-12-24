@@ -95,7 +95,14 @@ class TdlibEngine(
         val pagesLeft: Int
     )
     private val pendingGlobalSearches = java.util.concurrent.ConcurrentHashMap<Long, GlobalSearchRequest>()
-    private val pendingManifestLoads = java.util.concurrent.ConcurrentHashMap<Long, (Map<String, Long>, String?) -> Unit>()
+    private data class ManifestLoadState(
+        val chatId: Long,
+        val callback: (Map<String, Long>, String?) -> Unit,
+        val messages: JSONArray = JSONArray(),
+        var fromMessageId: Long = 0L,
+        var pagesLeft: Int = 50
+    )
+    private val pendingManifestLoads = java.util.concurrent.ConcurrentHashMap<Long, ManifestLoadState>()
     private val pendingManifestSends = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
@@ -343,19 +350,47 @@ class TdlibEngine(
         }
     }
 
-    /** Read recent Saved Messages and restore the newest complete manifest generation. */
+    /** Scan Saved Messages in bounded pages until a complete manifest is found. */
     fun loadDriveManifest(chatId: Long, callback: (Map<String, Long>, String?) -> Unit) {
         require(chatId != 0L) { "Saved Messages belum siap" }
+        requestManifestPage(ManifestLoadState(chatId = chatId, callback = callback))
+    }
+
+    private fun requestManifestPage(state: ManifestLoadState) {
+        if (state.pagesLeft <= 0) {
+            state.callback(parseDriveManifest(state.messages), "Batas pemulihan indeks tercapai (5.000 pesan).")
+            return
+        }
         val requestId = requestCounter.incrementAndGet()
-        pendingManifestLoads[requestId] = callback
-        val request = JSONObject().put("@type", "getChatHistory").put("chat_id", chatId)
-            .put("from_message_id", 0).put("offset", 0).put("limit", 100)
+        pendingManifestLoads[requestId] = state
+        val request = JSONObject().put("@type", "getChatHistory").put("chat_id", state.chatId)
+            .put("from_message_id", state.fromMessageId).put("offset", 0).put("limit", 100)
             .put("only_local", false).put("@extra", requestId)
         try { JsonClient.send(clientId, request.toString()) }
         catch (error: Throwable) {
             pendingManifestLoads.remove(requestId)
-            callback(emptyMap(), error.message ?: "Gagal membaca indeks folder")
+            state.callback(parseDriveManifest(state.messages), error.message ?: "Gagal membaca indeks folder")
         }
+    }
+
+    private fun handleManifestPage(state: ManifestLoadState, page: JSONArray?) {
+        val count = page?.length() ?: 0
+        if (page != null) for (i in 0 until page.length()) {
+            page.optJSONObject(i)?.let { state.messages.put(it) }
+        }
+        val restored = parseDriveManifest(state.messages)
+        if (restored.isNotEmpty()) {
+            state.callback(restored, null)
+            return
+        }
+        val oldestId = if (count > 0) page?.optJSONObject(count - 1)?.optLong("id") ?: 0L else 0L
+        if (count < 100 || oldestId == 0L || oldestId == state.fromMessageId) {
+            state.callback(emptyMap(), null)
+            return
+        }
+        state.fromMessageId = oldestId
+        state.pagesLeft--
+        requestManifestPage(state)
     }
 
     private fun parseDriveManifest(messages: JSONArray?): Map<String, Long> {
@@ -543,7 +578,7 @@ class TdlibEngine(
                 pendingDeleteCallbacks.remove(requestId)?.invoke(false, message)
                 val searchRequest = pendingGlobalSearches.remove(requestId)
                 searchRequest?.let { search -> completeGlobalSearchChat(search.batch, message) }
-                pendingManifestLoads.remove(requestId)?.invoke(emptyMap(), message)
+                pendingManifestLoads.remove(requestId)?.let { state -> state.callback(parseDriveManifest(state.messages), message) }
                 pendingManifestSends.remove(requestId)?.invoke(false, message)
                 if (deleteRequestId == requestId) {
                     deleteRequestId = -1
@@ -625,7 +660,7 @@ class TdlibEngine(
                 val messages = update.optJSONArray("messages")
                 val transferRequestId = update.optLong("@extra", -2L)
                 pendingGlobalSearches.remove(transferRequestId)?.let { search -> handleGlobalSearchPage(search, messages) }
-                pendingManifestLoads.remove(transferRequestId)?.let { callback -> callback(parseDriveManifest(messages), null) }
+                pendingManifestLoads.remove(transferRequestId)?.let { state -> handleManifestPage(state, messages) }
                 val transferCallback = pendingMessageTransfers.remove(transferRequestId)
                 val expectedCount = pendingMessageTransferCounts.remove(transferRequestId) ?: 0
                 if (transferCallback != null) {
