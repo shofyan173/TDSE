@@ -80,6 +80,7 @@ class MainActivity : FragmentActivity() {
     private var transferMessage by mutableStateOf("")
     private var savedApiId by mutableStateOf("")
     private var savedMessagesChatId by mutableStateOf(0L)
+    @Volatile private var savedMessagesReadySignal = java.util.concurrent.CountDownLatch(1)
     private val folderChannelMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var folderChannelEntries by mutableStateOf<Map<String, Long>>(emptyMap())
     private var activeFolderChatId by mutableStateOf(0L)
@@ -169,6 +170,7 @@ class MainActivity : FragmentActivity() {
                 onLogout = { logoutTelegram() },
                 onLoadMore = { loadMoreHistory() },
                 onRefresh = { refreshHistory() },
+                onSearchAll = { query, callback -> searchAllStorage(query) { files, error -> runOnUiThread { callback(files, error) } } },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onUploadFolder = { uri -> uploadSelectedFolder(uri) },
                 folderChannels = folderChannelEntries,
@@ -235,6 +237,11 @@ class MainActivity : FragmentActivity() {
                 }
             )
         }
+        // Reuse saved credentials and the persistent TDLib session on every launch.
+        val hasSavedApiHash = runCatching { !secretVault.get("telegram.api_hash").isNullOrBlank() }.getOrDefault(false)
+        if (savedApiId.isNotBlank() && hasSavedApiHash) {
+            window.decorView.post { if (engine == null && !logoutRequested) connectTelegram(savedApiId, "") }
+        }
     }
 
     private fun beginRemoteRename(file: RemoteFile, requestedName: String) {
@@ -284,6 +291,7 @@ class MainActivity : FragmentActivity() {
             authorizationState = "Menunggu status otorisasi"
             errorMessage = ""
             savedMessagesChatId = 0L
+            savedMessagesReadySignal = java.util.concurrent.CountDownLatch(1)
             activeFolderChatId = 0L
             activeFolderPath = ""
             remoteFiles = emptyList()
@@ -306,10 +314,32 @@ class MainActivity : FragmentActivity() {
                     runOnUiThread {
                         if (generation != engineGeneration) return@runOnUiThread
                         savedMessagesChatId = chatId
+                        savedMessagesReadySignal.countDown()
                         historyOldestMessageId = 0L
                         historyHasMore = false
                         historyLoading = true
-                        transferMessage = "Pesan Tersimpan siap"
+                        transferMessage = "Memulihkan indeks folder dari Telegram…"
+                        engine?.loadDriveManifest(chatId) { manifest, manifestError ->
+                            runOnUiThread {
+                                if (generation != engineGeneration) return@runOnUiThread
+                                val merged = LinkedHashMap<String, Long>()
+                                folderChannelMap.forEach { (path, id) -> merged[path] = id }
+                                manifest.forEach { (path, id) -> merged[path] = id }
+                                folderChannelMap.clear()
+                                folderChannelMap.putAll(merged)
+                                engine?.registerFolderChannels(merged.values)
+                                persistFolderChannelsLocally()
+                                if (manifest != merged && merged.isNotEmpty()) {
+                                    Thread {
+                                        runCatching { syncFolderManifestBlocking() }
+                                            .onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Sinkronisasi indeks folder gagal." } }
+                                    }.start()
+                                } else {
+                                    transferMessage = if (merged.isEmpty()) "Pesan Tersimpan siap" else "Indeks folder dipulihkan: ${merged.size} folder"
+                                }
+                                if (manifestError != null) errorMessage = "Indeks folder belum dapat dibaca: $manifestError"
+                            }
+                        }
                     }
                 }
                 override fun onRemoteFiles(files: List<RemoteFile>) {
@@ -442,6 +472,19 @@ class MainActivity : FragmentActivity() {
                         }.onFailure { errorMessage = it.message ?: "File baru terkirim, tetapi file lama gagal dihapus." }
                     }
                 }
+                override fun onUploadProgress(localPath: String, uploaded: Long, total: Long) {
+                    runOnUiThread {
+                        if (generation != engineGeneration) return@runOnUiThread
+                        val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
+                        val historyId = uploadHistoryByPath[canonicalPath] ?: uploadHistoryByPath[localPath]
+                        if (historyId != null) {
+                            transferHistory.update(historyId, TransferState.RUNNING, uploaded, total)
+                            refreshTransferHistory()
+                            val percent = if (total > 0L) (uploaded * 100L / total).coerceIn(0L, 100L) else 0L
+                            transferMessage = "Mengunggah " + File(localPath).name + ": " + percent + "% · " + android.text.format.Formatter.formatFileSize(this@MainActivity, uploaded) + " / " + android.text.format.Formatter.formatFileSize(this@MainActivity, total)
+                        }
+                    }
+                }
                 override fun onUploadCompleted(fileId: Int, localPath: String?) {
                     if (localPath == null) return
                     runOnUiThread {
@@ -459,9 +502,11 @@ class MainActivity : FragmentActivity() {
                             val historyId = uploadHistoryByPath.remove(uploaded.path)
                                 ?: uploadHistoryByPath.remove(localPath)
                             historyId?.let {
+                                val previous = transferHistory.recent(500).firstOrNull { record -> record.id == it }
+                                val total = previous?.totalBytes ?: uploaded.length()
                                 retryableUploads.remove(it)
                                 transferHistory.updateUploadSource(it, null, null)
-                                transferHistory.update(it, TransferState.COMPLETED)
+                                transferHistory.update(it, TransferState.COMPLETED, total, total)
                                 refreshTransferHistory()
                             }
                             transferMessage = "Unggah selesai"
@@ -480,7 +525,7 @@ class MainActivity : FragmentActivity() {
                         if (historyId != null) {
                             val record = transferHistory.recent(500).firstOrNull { it.id == historyId }
                             val total = record?.totalBytes ?: runCatching { File(localPath).length() }.getOrDefault(0L)
-                            transferHistory.update(historyId, TransferState.FAILED, 0L, total, message)
+                            transferHistory.update(historyId, TransferState.FAILED, record?.transferredBytes ?: 0L, total, message)
                             refreshTransferHistory()
                         }
                         errorMessage = "Unggahan gagal: $message"
@@ -556,6 +601,25 @@ class MainActivity : FragmentActivity() {
             }
     }
 
+    private fun searchAllStorage(query: String, callback: (List<RemoteFile>, String?) -> Unit) {
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            callback(emptyList(), "Masukkan nama file untuk pencarian global.")
+            return
+        }
+        if (authorizationState != "authorizationStateReady") {
+            callback(emptyList(), "Hubungkan Telegram terlebih dahulu.")
+            return
+        }
+        val chatIds = (listOf(savedMessagesChatId) + folderChannelMap.values).filter { it != 0L }.distinct()
+        runCatching {
+            engine?.searchStorageFiles(clean, chatIds, callback) ?: error("Mesin Telegram belum siap")
+        }.onFailure {
+            errorMessage = it.message ?: "Pencarian global gagal dimulai."
+            callback(emptyList(), errorMessage)
+        }
+    }
+
     private fun loadMoreHistory() {
         if (logoutRequested || historyLoading || !historyHasMore || savedMessagesChatId == 0L) return
         historyLoading = true
@@ -590,7 +654,8 @@ class MainActivity : FragmentActivity() {
                 runOnUiThread { transferMessage = "Membuat/memeriksa ${plan.folderPaths.size} channel folder…" }
                 val channels = linkedMapOf<String, Long>()
                 plan.folderPaths.sortedBy { it.count { ch -> ch == '/' } }.forEach { path -> channels[path] = ensureFolderChannel(path) }
-                if (plan.sources.isEmpty()) runOnUiThread { transferMessage = "Folder kosong. Channel folder berhasil disiapkan." }
+                syncFolderManifestBlocking()
+                if (plan.sources.isEmpty()) runOnUiThread { transferMessage = "Folder kosong. Channel dan indeks Telegram berhasil disiapkan." }
                 else uploadSources(plan.sources, channels)
             }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Tidak dapat menyiapkan folder." } }
         }.start()
@@ -635,11 +700,18 @@ class MainActivity : FragmentActivity() {
 
     private fun uploadSources(sources: List<FolderUploadSource>, folderChannels: Map<String, Long>? = null) {
         if (logoutRequested) return
-        if (savedMessagesChatId == 0L || sources.isEmpty()) {
-            errorMessage = "Hubungkan Telegram dan tunggu Pesan Tersimpan siap."
+        if (authorizationState != "authorizationStateReady" || sources.isEmpty()) {
+            errorMessage = if (sources.isEmpty()) "Pilih file terlebih dahulu." else "Hubungkan akun Telegram terlebih dahulu."
             return
         }
         Thread {
+            if (folderChannels == null && savedMessagesChatId == 0L) {
+                runOnUiThread { transferMessage = "Menyiapkan Pesan Tersimpan untuk upload…" }
+                if (!savedMessagesReadySignal.await(120, java.util.concurrent.TimeUnit.SECONDS) || savedMessagesChatId == 0L) {
+                    runOnUiThread { errorMessage = "Telegram belum menyiapkan Pesan Tersimpan. Coba lagi tanpa menutup aplikasi." }
+                    return@Thread
+                }
+            }
             sources.forEach { source ->
                 val uri = source.uri
                 runCatching {
@@ -684,10 +756,32 @@ class MainActivity : FragmentActivity() {
 
     private fun persistFolderChannel(path: String, chatId: Long) {
         folderChannelMap[path] = chatId
+        persistFolderChannelsLocally()
+    }
+
+    private fun persistFolderChannelsLocally() {
         val json = org.json.JSONObject()
         folderChannelMap.forEach { (folder, id) -> json.put(folder, id) }
         getSharedPreferences("tdse_folder_channels", MODE_PRIVATE).edit().putString("channels", json.toString()).apply()
         runOnUiThread { folderChannelEntries = folderChannelMap.toMap() }
+    }
+
+    private fun syncFolderManifestBlocking() {
+        val chatId = savedMessagesChatId
+        require(chatId != 0L) { "Saved Messages belum siap untuk menyimpan indeks folder." }
+        val snapshot = folderChannelMap.toMap()
+        if (snapshot.isEmpty()) return
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var success = false
+        var failure: String? = null
+        engine?.saveDriveManifest(chatId, snapshot) { ok, error ->
+            success = ok
+            failure = error
+            latch.countDown()
+        } ?: error("Mesin Telegram belum siap.")
+        if (!latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) error("Waktu sinkronisasi indeks folder habis.")
+        if (!success) error(failure ?: "Telegram gagal menyimpan indeks folder.")
+        runOnUiThread { transferMessage = "Indeks folder tersimpan di Telegram (${snapshot.size} folder)." }
     }
 
     private fun ensureFolderChannel(path: String): Long = synchronized(folderChannelMap) {
@@ -718,7 +812,8 @@ class MainActivity : FragmentActivity() {
                     current = if (current.isBlank()) segment else "$current/$segment"
                     ensureFolderChannel(current)
                 }
-                runOnUiThread { transferMessage = "Folder $fullPath berhasil dibuat di TDSE dan Telegram." }
+                syncFolderManifestBlocking()
+                runOnUiThread { transferMessage = "Folder $fullPath berhasil dibuat dan indeksnya dicadangkan ke Telegram." }
             }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Gagal membuat folder/channel." } }
         }.start()
     }
@@ -929,6 +1024,7 @@ private fun TdseHome(
     onLogout: () -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
+    onSearchAll: (String, (List<RemoteFile>, String?) -> Unit) -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onUploadFolder: (Uri) -> Unit,
     folderChannels: Map<String, Long>,
@@ -947,8 +1043,12 @@ private fun TdseHome(
     var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFolderName by remember { mutableStateOf("") }
     var newFolderName by remember { mutableStateOf("") }
-    var selectedPage by remember { mutableIntStateOf(0) }
+    var selectedPage by remember { mutableIntStateOf(1) }
     var fileSearch by remember { mutableStateOf("") }
+    var globalSearchText by remember { mutableStateOf("") }
+    var globalSearchResults by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
+    var globalSearchBusy by remember { mutableStateOf(false) }
+    var globalSearchMessage by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("Semua") }
     var newestFirst by remember { mutableStateOf(true) }
     var sortMode by remember { mutableStateOf("Terbaru") }
@@ -1008,7 +1108,7 @@ private fun TdseHome(
     }
 
     MaterialTheme {
-        Scaffold(topBar = { TopAppBar(title = { Text("TDSE") }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Text("TDSE Drive") }) }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (!unlocked) {
                     Card(Modifier.fillMaxWidth()) {
@@ -1022,8 +1122,8 @@ private fun TdseHome(
                 } else {
                     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Telegram Drive Secure Edition", style = MaterialTheme.typography.titleLarge)
-                            Text("Klien Telegram mandiri dengan penyimpanan lokal terenkripsi.")
+                            Text("TDSE Drive", style = MaterialTheme.typography.titleLarge)
+                            Text("Kelola file dan folder Telegram dalam satu ruang kerja.")
                             Text("Koneksi: $connectionState", style = MaterialTheme.typography.labelMedium)
                             Text("Status: $authorizationState", style = MaterialTheme.typography.bodySmall)
                         }
@@ -1038,11 +1138,8 @@ private fun TdseHome(
                             modifier = Modifier.fillMaxWidth().padding(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Button(onClick = { selectedPage = 0 }, modifier = Modifier.weight(1f)) {
-                                Text("Transfer")
-                            }
                             Button(onClick = { selectedPage = 1 }, modifier = Modifier.weight(1f)) {
-                                Text("File")
+                                Text("Drive")
                             }
                             Button(onClick = { selectedPage = 2 }, modifier = Modifier.weight(1f)) {
                                 Text("API")
@@ -1121,11 +1218,83 @@ private fun TdseHome(
                         }
                     }
 
+
+                    if (selectedPage == 1) {
+                        Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Tambah file ke Drive", style = MaterialTheme.typography.titleMedium)
+                                Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                                    androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
+                                    Text(" Upload file")
+                                }
+                                Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                                    androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
+                                    Text(" Upload folder")
+                                }
+                                if (selectedUris.isNotEmpty()) {
+                                    Text("${selectedUris.size} file dipilih", style = MaterialTheme.typography.bodySmall)
+                                    Button(
+                                        onClick = { onUpload(selectedUris); selectedUris = emptyList() },
+                                        enabled = authorizationState == "authorizationStateReady",
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Mulai upload file") }
+                                }
+                                if (selectedFolderUri != null) {
+                                    Text("Folder dipilih: $selectedFolderName", style = MaterialTheme.typography.bodySmall)
+                                    Button(
+                                        onClick = {
+                                            selectedFolderUri?.let(onUploadFolder)
+                                            selectedFolderUri = null
+                                            selectedFolderName = ""
+                                        },
+                                        enabled = authorizationState == "authorizationStateReady",
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Mulai upload folder") }
+                                }
+                                if (transferMessage.isNotBlank()) Text(transferMessage, style = MaterialTheme.typography.bodySmall)
+                                val uploads = transferHistoryRecords.filter { it.direction == TransferDirection.UPLOAD }.take(8)
+                                if (uploads.isNotEmpty()) {
+                                    Text("Progres upload", style = MaterialTheme.typography.titleSmall)
+                                    uploads.forEach { record ->
+                                        val percent = if (record.totalBytes > 0L) (record.transferredBytes * 100L / record.totalBytes).coerceIn(0L, 100L) else 0L
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(record.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                            androidx.compose.material3.LinearProgressIndicator(
+                                                progress = { if (record.state == TransferState.COMPLETED) 1f else percent / 100f },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(
+                                                    "${percent}% · ${android.text.format.Formatter.formatFileSize(context, record.transferredBytes)} / ${android.text.format.Formatter.formatFileSize(context, record.totalBytes)}",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                                Text(
+                                                    when (record.state) {
+                                                        TransferState.COMPLETED -> "Selesai"
+                                                        TransferState.FAILED -> "Gagal"
+                                                        TransferState.CANCELLED -> "Dibatalkan"
+                                                        TransferState.QUEUED -> "Antrean"
+                                                        else -> "Mengunggah"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                            if (record.state == TransferState.FAILED) {
+                                                TextButton(onClick = { onRetryUpload(record) }) { Text("Coba lagi") }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (authorizationState == "authorizationStateReady" && selectedPage == 1) {
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Folder Telegram", style = MaterialTheme.typography.titleMedium)
                                 Text("Setiap folder memiliki satu channel Telegram. Gunakan tanda / untuk membuat subfolder, misalnya Dokumen/Sekolah.", style = MaterialTheme.typography.bodySmall)
+                                Text("Channel boleh diarsipkan di Telegram. TDSE tetap mengaksesnya melalui Chat ID yang tersimpan.", style = MaterialTheme.typography.bodySmall)
                                 OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Nama folder baru") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
                                 if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
@@ -1176,7 +1345,44 @@ private fun TdseHome(
                                 Text("Penyimpanan Telegram · ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}", style = MaterialTheme.typography.bodySmall)
                                 Text("Daftar ini membaca file langsung dari channel Telegram yang dipilih.", style = MaterialTheme.typography.bodySmall)
                                 if (activeFolderPath.isBlank()) Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari di folder ini") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = globalSearchText, onValueChange = { globalSearchText = it }, label = { Text("Cari di seluruh Drive") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Button(
+                                    onClick = {
+                                        globalSearchBusy = true
+                                        globalSearchResults = emptyList()
+                                        globalSearchMessage = "Mencari hingga 500 pesan terbaru di setiap lokasi Telegram…"
+                                        onSearchAll(globalSearchText) { results, error ->
+                                            globalSearchResults = results
+                                            globalSearchBusy = false
+                                            globalSearchMessage = if (error == null) "Ditemukan ${results.size} file." else "Pencarian selesai sebagian: ${results.size} file. $error"
+                                        }
+                                    },
+                                    enabled = globalSearchText.isNotBlank() && !globalSearchBusy && authorizationState == "authorizationStateReady",
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(if (globalSearchBusy) "Mencari…" else "Cari di semua folder") }
+                                if (globalSearchMessage.isNotBlank()) Text(globalSearchMessage, style = MaterialTheme.typography.bodySmall)
+                                if (globalSearchResults.isNotEmpty()) {
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("Hasil pencarian global", style = MaterialTheme.typography.titleSmall)
+                                            globalSearchResults.forEach { result ->
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(result.fileName, style = MaterialTheme.typography.bodyMedium)
+                                                    val location = folderChannels.entries.firstOrNull { it.value == result.chatId }?.key ?: if (result.chatId == savedMessagesChatId) "Pesan Tersimpan" else "Channel Telegram"
+                                                    Text("$location · ${android.text.format.Formatter.formatFileSize(context, result.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        TextButton(onClick = { detailFile = result }) { Text("Detail") }
+                                                        TextButton(onClick = { onDownload(result) }) { Text("Unduh") }
+                                                        if (result.mediaType == "messagePhoto") TextButton(onClick = { onPreviewPhoto(result) }) { Text("Pratinjau") }
+                                                        else if (result.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")) TextButton(onClick = { onPreviewVideo(result) }) { Text("Putar") }
+                                                    }
+                                                }
+                                                androidx.compose.material3.HorizontalDivider()
+                                            }
+                                        }
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("Semua", "Foto", "Video", "Dokumen", "Audio").forEach { category ->
                                         androidx.compose.material3.FilterChip(selected = categoryFilter == category, onClick = { categoryFilter = category }, label = { Text(category) })
@@ -1455,14 +1661,14 @@ private fun TdseHome(
                             selectedFolderUri?.let(onUploadFolder)
                             selectedFolderUri = null
                             selectedFolderName = ""
-                        }, enabled = savedMessagesReady, modifier = Modifier.fillMaxWidth()) {
+                        }, enabled = authorizationState == "authorizationStateReady", modifier = Modifier.fillMaxWidth()) {
                             androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
                             Text(" Unggah seluruh isi folder")
                         }
                     }
                     if (selectedUris.isNotEmpty()) {
                         Text("${selectedUris.size} file dipilih")
-                        Button(onClick = { onUpload(selectedUris) }, enabled = savedMessagesReady, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { onUpload(selectedUris) }, enabled = authorizationState == "authorizationStateReady", modifier = Modifier.fillMaxWidth()) {
                             androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
                             Text(" Kirim ke Pesan Tersimpan")
                         }
