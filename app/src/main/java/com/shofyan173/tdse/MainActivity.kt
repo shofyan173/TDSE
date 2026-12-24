@@ -1166,6 +1166,8 @@ private fun TdseHome(
     var folderEditMode by remember { mutableStateOf("rename") }
     var folderEditText by remember { mutableStateOf("") }
     var selectedPage by remember { mutableIntStateOf(1) }
+    val pageScrollState = rememberScrollState()
+    LaunchedEffect(selectedPage) { pageScrollState.scrollTo(0) }
     var fileSearch by remember { mutableStateOf("") }
     var globalSearchText by remember { mutableStateOf("") }
     var globalSearchResults by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
@@ -1231,7 +1233,7 @@ private fun TdseHome(
 
     MaterialTheme {
         Scaffold(topBar = { TopAppBar(title = { Text("TDSE Drive") }) }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp).verticalScroll(pageScrollState), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!unlocked) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1521,6 +1523,15 @@ private fun TdseHome(
                             },
                             dismissButton = { TextButton(onClick = { folderEditTarget = null }) { Text("Batal") } }
                         )
+                    }
+                    if (selectedPage == 1 && authorizationState == "authorizationStateReady" && !savedMessagesReady) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Menyiapkan Drive Telegram…", style = MaterialTheme.typography.titleMedium)
+                                Text("Login Telegram sudah berhasil, tetapi TDSE belum menerima ID Pesan Tersimpan. Daftar file dan folder belum bisa ditampilkan.", style = MaterialTheme.typography.bodySmall)
+                                Text("Status koneksi: $connectionState", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                     if (savedMessagesReady && selectedPage == 1) {
                         Card {
