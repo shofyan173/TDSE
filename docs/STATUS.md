@@ -40,7 +40,8 @@ Last updated: 2026-12-23
 - Rename is implemented as download → upload a renamed copy to the same Telegram chat → delete the original only after Telegram confirms the new message. If the new upload fails, the original remains.
 - Rename is a Telegram re-upload operation, not an in-place metadata edit; large files consume download and upload bandwidth and temporary app storage.
 - Folder-path mapping remains in app-private preferences and is not automatically synchronized between TDSE installations.
-- Search currently covers the open Telegram chat; it does not crawl every folder channel globally.
+- Search within the open Telegram chat, plus global filename search across Saved Messages and every locally registered TDSE folder channel. Global search checks the latest 100 messages per storage chat; older results require opening that folder and using pagination.
+- Folder upload recursively walks the selected Android document tree, creates/reuses a Telegram channel for each subfolder, and routes files into the corresponding channel. The folder-to-Chat-ID mapping is local-only and is not restored automatically after reinstall.
 - Folder channel Chat IDs are persisted locally and registered with TDLib on connection. Opening a folder requests its history by Chat ID, so archiving that channel in Telegram does not remove the folder mapping or change the ID used by TDSE. This behavior still needs end-to-end verification on a real account after archiving a channel.
 
 ## Remaining before release
@@ -69,5 +70,5 @@ A build is not considered ready until CI passes for the latest source, Telegram 
 
 ## Planned / wishlist (not implemented)
 
-- Recursive folder upload with virtual folder hierarchy stored in a versioned Telegram-side index/manifest.
-- Automatic index backup after folder/file changes and automatic restore after reinstall when the same Telegram account signs in. Telegram remains the file-content store; local DB remains a cache. Design integrity checks, versioning, conflict handling, and recovery from deleted index messages before implementation.
+- Versioned Telegram-side index/manifest for folder hierarchy and Chat-ID mapping, with integrity checks, versioning, conflict handling, and recovery from deleted index messages.
+- Automatic index backup after folder/file changes and automatic restore after reinstall when the same Telegram account signs in. Telegram remains the file-content store; local DB remains a cache.
