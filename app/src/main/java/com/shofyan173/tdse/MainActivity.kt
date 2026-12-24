@@ -318,7 +318,28 @@ class MainActivity : FragmentActivity() {
                         historyOldestMessageId = 0L
                         historyHasMore = false
                         historyLoading = true
-                        transferMessage = "Pesan Tersimpan siap"
+                        transferMessage = "Memulihkan indeks folder dari Telegram…"
+                        engine?.loadDriveManifest(chatId) { manifest, manifestError ->
+                            runOnUiThread {
+                                if (generation != engineGeneration) return@runOnUiThread
+                                val merged = LinkedHashMap<String, Long>()
+                                folderChannelMap.forEach { (path, id) -> merged[path] = id }
+                                manifest.forEach { (path, id) -> merged[path] = id }
+                                folderChannelMap.clear()
+                                folderChannelMap.putAll(merged)
+                                engine?.registerFolderChannels(merged.values)
+                                persistFolderChannelsLocally()
+                                if (manifest != merged && merged.isNotEmpty()) {
+                                    Thread {
+                                        runCatching { syncFolderManifestBlocking() }
+                                            .onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Sinkronisasi indeks folder gagal." } }
+                                    }.start()
+                                } else {
+                                    transferMessage = if (merged.isEmpty()) "Pesan Tersimpan siap" else "Indeks folder dipulihkan: ${merged.size} folder"
+                                }
+                                if (manifestError != null) errorMessage = "Indeks folder belum dapat dibaca: $manifestError"
+                            }
+                        }
                     }
                 }
                 override fun onRemoteFiles(files: List<RemoteFile>) {
@@ -633,7 +654,8 @@ class MainActivity : FragmentActivity() {
                 runOnUiThread { transferMessage = "Membuat/memeriksa ${plan.folderPaths.size} channel folder…" }
                 val channels = linkedMapOf<String, Long>()
                 plan.folderPaths.sortedBy { it.count { ch -> ch == '/' } }.forEach { path -> channels[path] = ensureFolderChannel(path) }
-                if (plan.sources.isEmpty()) runOnUiThread { transferMessage = "Folder kosong. Channel folder berhasil disiapkan." }
+                syncFolderManifestBlocking()
+                if (plan.sources.isEmpty()) runOnUiThread { transferMessage = "Folder kosong. Channel dan indeks Telegram berhasil disiapkan." }
                 else uploadSources(plan.sources, channels)
             }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Tidak dapat menyiapkan folder." } }
         }.start()
@@ -734,10 +756,32 @@ class MainActivity : FragmentActivity() {
 
     private fun persistFolderChannel(path: String, chatId: Long) {
         folderChannelMap[path] = chatId
+        persistFolderChannelsLocally()
+    }
+
+    private fun persistFolderChannelsLocally() {
         val json = org.json.JSONObject()
         folderChannelMap.forEach { (folder, id) -> json.put(folder, id) }
         getSharedPreferences("tdse_folder_channels", MODE_PRIVATE).edit().putString("channels", json.toString()).apply()
         runOnUiThread { folderChannelEntries = folderChannelMap.toMap() }
+    }
+
+    private fun syncFolderManifestBlocking() {
+        val chatId = savedMessagesChatId
+        require(chatId != 0L) { "Saved Messages belum siap untuk menyimpan indeks folder." }
+        val snapshot = folderChannelMap.toMap()
+        if (snapshot.isEmpty()) return
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var success = false
+        var failure: String? = null
+        engine?.saveDriveManifest(chatId, snapshot) { ok, error ->
+            success = ok
+            failure = error
+            latch.countDown()
+        } ?: error("Mesin Telegram belum siap.")
+        if (!latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) error("Waktu sinkronisasi indeks folder habis.")
+        if (!success) error(failure ?: "Telegram gagal menyimpan indeks folder.")
+        runOnUiThread { transferMessage = "Indeks folder tersimpan di Telegram (${snapshot.size} folder)." }
     }
 
     private fun ensureFolderChannel(path: String): Long = synchronized(folderChannelMap) {
@@ -768,7 +812,8 @@ class MainActivity : FragmentActivity() {
                     current = if (current.isBlank()) segment else "$current/$segment"
                     ensureFolderChannel(current)
                 }
-                runOnUiThread { transferMessage = "Folder $fullPath berhasil dibuat di TDSE dan Telegram." }
+                syncFolderManifestBlocking()
+                runOnUiThread { transferMessage = "Folder $fullPath berhasil dibuat dan indeksnya dicadangkan ke Telegram." }
             }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Gagal membuat folder/channel." } }
         }.start()
     }
