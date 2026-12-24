@@ -4,7 +4,7 @@
 
 TDSE is a Telegram Saved Messages file manager. Telegram Saved Messages is the source of truth for file contents; TDSE reads message metadata, retrieves thumbnails/previews on demand, and provides upload, download, search, sorting, sharing, and deletion controls. The local database is only an index/cache and transfer ledger. TDSE does not implement a separate cloud-storage backend.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Implemented in the development branch
 
@@ -39,14 +39,18 @@ Last updated: 2026-12-23
 - Copy and move use TDLib `forwardMessages` with `send_copy=true`; move removes the source message only after Telegram confirms the copied messages and accepts source deletion.
 - Rename is implemented as download → upload a renamed copy to the same Telegram chat → delete the original only after Telegram confirms the new message. If the new upload fails, the original remains.
 - Rename is a Telegram re-upload operation, not an in-place metadata edit; large files consume download and upload bandwidth and temporary app storage.
-- Folder-path mapping remains in app-private preferences and is not automatically synchronized between TDSE installations.
-- Search currently covers the open Telegram chat; it does not crawl every folder channel globally.
+- Folder-path mapping is cached in app-private preferences and backed up as a versioned manifest in Saved Messages so another TDSE installation can restore folder-to-Chat-ID mappings.
+- Search within the open Telegram chat, plus global filename search across Saved Messages and every locally registered TDSE folder channel. Global search scans up to 5,000 recent messages per storage chat (up to fifty 100-message pages), with the active media-category filter also applied to global results. Older results remain accessible by opening the folder and using history pagination.
+- Folder upload recursively walks the selected Android document tree, creates/reuses a Telegram channel for each subfolder, and routes files into the corresponding channel.
+- Folder channel Chat IDs are cached locally and registered with TDLib on connection. Opening a folder requests its history by Chat ID, so archiving that channel in Telegram should not remove the mapping or change the ID used by TDSE. This behavior still needs end-to-end verification on a real account after archiving a channel.
+- A versioned `TDSE_DRIVE_INDEX_V1` manifest is written as chunked text messages in Saved Messages. It stores folder paths and Chat IDs (not file contents), is read automatically after Saved Messages becomes ready, merges with the local cache, and is refreshed after folder creation or folder-tree preparation. Recovery scans up to 5,000 messages and selects the complete generation with the newest embedded update timestamp; it no longer stops at an older complete generation. Real-account reinstall/recovery and archived-channel access still require device verification.
+- Drive UI now has a compact workspace header, connection indicator, summary cards, clearer upload actions, folder empty state, and separate global-search and current-folder filter fields. Existing category filters also narrow global search results.
 
 ## Remaining before release
 
 1. Verify upload success cleanup, failed-upload retry after process restart, and interrupted-upload recovery on real devices.
 2. Verify download cancellation/retry and database migrations with a Telegram test account.
-3. Complete transfer queue scheduling/concurrency limits, true byte-offset resume where supported, background transfers, and queue-wide cancellation/reordering.
+3. Add pause/resume and cancel controls for queued/running uploads, persist full queue target metadata, and implement a foreground transfer service for reliable background work. Upload requests are now serialized through an in-memory queue; failed upload sources remain available for manual retry. True byte-offset resume still needs TDLib/device verification.
 4. Validate live Saved Messages updates and manual refresh against messages sent from the regular Telegram app, including reconnect and duplicate handling.
 5. Test photo/video/PDF previews with different media sizes, codecs, large files, and low-memory devices.
 6. Complete supported Telegram authorization recovery and QR/device-confirmation paths; do not expose unsupported passkey behavior as complete.
@@ -62,11 +66,16 @@ Last updated: 2026-12-23
 - CI success confirms native build, Gradle compilation, and APK packaging only. It does not prove Telegram runtime behavior or replace testing on physical Android devices.
 - Earlier run #209 passed for commit `ff3be94ab408aee4e9c8698e7578dffeb789c033`, validating the v1→v2 transfer database migration and persisted download retry references at compile/package level.
 
+## Device verification
+
+- Manual real-device/account test matrix: [`DEVICE_TEST_PLAN.md`](DEVICE_TEST_PLAN.md). Fresh-install recovery, archived-channel access, interrupted transfers, previews, app lock, and ABI coverage remain unverified until the checklist is run on physical devices.
+
 ## Release gate
 
 A build is not considered ready until CI passes for the latest source, Telegram login works end-to-end against a test account, file transfer is verified, app lock/relock and recovery are tested on devices, and a signed release APK is produced.
 
-## Planned / wishlist (not implemented)
+## Remaining manifest hardening
 
-- Recursive folder upload with virtual folder hierarchy stored in a versioned Telegram-side index/manifest.
-- Automatic index backup after folder/file changes and automatic restore after reinstall when the same Telegram account signs in. Telegram remains the file-content store; local DB remains a cache. Design integrity checks, versioning, conflict handling, and recovery from deleted index messages before implementation.
+- Manifest integrity is checked by generation, chunk count, Base64 decoding, and JSON version. Incomplete or malformed generations are ignored; if no usable Telegram manifest exists, the app can seed it from the local folder map.
+- A formal conflict-resolution UI and manifest tombstone/deletion recovery remain future hardening work. Recovery pagination is bounded to 5,000 messages; very old manifests beyond that window require manual recovery.
+- Folder rename and move now remap the selected folder path and all descendant paths while preserving Telegram Chat IDs, then sync the updated manifest to Saved Messages. Folder deletion is intentionally not exposed yet: deleting only the index would orphan channel contents, while deleting Telegram channels requires a separate destructive confirmation and recovery design.
