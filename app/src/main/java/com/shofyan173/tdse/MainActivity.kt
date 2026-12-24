@@ -1306,7 +1306,7 @@ private fun TdseHome(
                                     onClick = {
                                         globalSearchBusy = true
                                         globalSearchResults = emptyList()
-                                        globalSearchMessage = "Mencari 100 pesan terbaru di setiap folder Telegram…"
+                                        globalSearchMessage = "Mencari hingga 500 pesan terbaru di setiap lokasi Telegram…"
                                         onSearchAll(globalSearchText) { results, error ->
                                             globalSearchResults = results
                                             globalSearchBusy = false
