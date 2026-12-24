@@ -187,6 +187,8 @@ class MainActivity : FragmentActivity() {
                 activeFolderPath = activeFolderPath,
                 onCreateFolder = { name -> createFolderChannel(name) },
                 onOpenFolder = { path, chatId -> openFolderChannel(path, chatId) },
+                onRenameFolder = { path, name -> renameFolderPath(path, name) },
+                onMoveFolder = { path, parent -> moveFolderPath(path, parent) },
                 onOpenSavedMessages = { openSavedMessages() },
                 onPreviewPhoto = { file ->
                     runCatching {
@@ -871,6 +873,61 @@ class MainActivity : FragmentActivity() {
             }.onFailure { error -> runOnUiThread { errorMessage = error.message ?: "Gagal membuat folder/channel." } }
         }.start()
     }
+    private fun renameFolderPath(path: String, requestedName: String) {
+        val name = requestedName.trim().replace('/', '_').replace('\\', '_')
+        if (name.isBlank() || name.length > 128) { errorMessage = "Nama folder harus 1–128 karakter."; return }
+        val parent = path.substringBeforeLast('/', "")
+        val target = if (parent.isBlank()) name else "$parent/$name"
+        remapFolderPath(path, target)
+    }
+
+    private fun moveFolderPath(path: String, requestedParent: String) {
+        val parent = requestedParent.trim().trim('/')
+        if (parent.isNotBlank() && !folderChannelMap.containsKey(parent)) {
+            errorMessage = "Folder tujuan belum ada. Buat folder tujuan terlebih dahulu."
+            return
+        }
+        val leaf = path.substringAfterLast('/')
+        val target = if (parent.isBlank()) leaf else "$parent/$leaf"
+        remapFolderPath(path, target)
+    }
+
+    /** Rename/move a folder and all descendants without changing Telegram Chat IDs. */
+    private fun remapFolderPath(oldPath: String, newPath: String) {
+        if (oldPath == newPath) return
+        Thread {
+            val before = folderChannelMap.toMap()
+            try {
+                synchronized(folderChannelMap) {
+                    val affected = before.filterKeys { it == oldPath || it.startsWith("$oldPath/") }
+                    require(affected.isNotEmpty()) { "Folder tidak ditemukan." }
+                    require(!newPath.startsWith("$oldPath/")) { "Folder tidak dapat dipindahkan ke dalam dirinya sendiri." }
+                    val replacements = affected.mapKeys { (key, _) -> newPath + key.removePrefix(oldPath) }
+                    val collisions = replacements.keys.filter { it in before.keys && it !in affected.keys }
+                    require(collisions.isEmpty()) { "Nama/path tujuan sudah digunakan." }
+                    affected.keys.forEach { folderChannelMap.remove(it) }
+                    folderChannelMap.putAll(replacements)
+                }
+                persistFolderChannelsLocally()
+                syncFolderManifestBlocking()
+                runOnUiThread {
+                    if (activeFolderPath == oldPath || activeFolderPath.startsWith("$oldPath/")) {
+                        val updated = newPath + activeFolderPath.removePrefix(oldPath)
+                        activeFolderPath = updated
+                        activeFolderChatId = folderChannelMap[updated] ?: 0L
+                        if (activeFolderChatId != 0L) openFolderChannel(updated, activeFolderChatId)
+                    }
+                    transferMessage = "Struktur folder berhasil diperbarui dan dicadangkan ke Telegram."
+                }
+            } catch (error: Throwable) {
+                folderChannelMap.clear()
+                folderChannelMap.putAll(before)
+                persistFolderChannelsLocally()
+                runOnUiThread { errorMessage = error.message ?: "Gagal memperbarui struktur folder." }
+            }
+        }.start()
+    }
+
     private fun openFolderChannel(path: String, chatId: Long) {
         if (chatId == 0L) return
         activeFolderPath = path
@@ -1085,6 +1142,8 @@ private fun TdseHome(
     activeFolderPath: String,
     onCreateFolder: (String) -> Unit,
     onOpenFolder: (String, Long) -> Unit,
+    onRenameFolder: (String, String) -> Unit,
+    onMoveFolder: (String, String) -> Unit,
     onOpenSavedMessages: () -> Unit,
     onPreviewPhoto: (RemoteFile) -> Unit,
     onPreviewVideo: (RemoteFile) -> Unit,
@@ -1097,6 +1156,9 @@ private fun TdseHome(
     var selectedFolderUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFolderName by remember { mutableStateOf("") }
     var newFolderName by remember { mutableStateOf("") }
+    var folderEditTarget by remember { mutableStateOf<String?>(null) }
+    var folderEditMode by remember { mutableStateOf("rename") }
+    var folderEditText by remember { mutableStateOf("") }
     var selectedPage by remember { mutableIntStateOf(1) }
     var fileSearch by remember { mutableStateOf("") }
     var globalSearchText by remember { mutableStateOf("") }
@@ -1405,6 +1467,18 @@ private fun TdseHome(
                                                     Text(folder, maxLines = 2, style = MaterialTheme.typography.labelSmall)
                                                     Text(if (activeFolderPath == folder) "Sedang dibuka" else "Buka folder",
                                                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        TextButton(onClick = {
+                                                            folderEditTarget = folder
+                                                            folderEditMode = "rename"
+                                                            folderEditText = folder.substringAfterLast('/')
+                                                        }) { Text("Nama") }
+                                                        TextButton(onClick = {
+                                                            folderEditTarget = folder
+                                                            folderEditMode = "move"
+                                                            folderEditText = folder.substringBeforeLast('/', "")
+                                                        }) { Text("Pindah") }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1413,6 +1487,34 @@ private fun TdseHome(
                                 }
                             }
                         }
+                    }
+                    if (folderEditTarget != null) {
+                        val target = folderEditTarget!!
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { folderEditTarget = null },
+                            title = { Text(if (folderEditMode == "rename") "Ubah nama folder" else "Pindahkan folder") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(target)
+                                    OutlinedTextField(
+                                        value = folderEditText,
+                                        onValueChange = { folderEditText = it },
+                                        label = { Text(if (folderEditMode == "rename") "Nama baru" else "Path folder tujuan (kosong = Drive utama)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (folderEditMode == "move") Text("Chat ID Telegram tetap sama; hanya lokasi folder di TDSE yang berubah.", style = MaterialTheme.typography.bodySmall)
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    if (folderEditMode == "rename") onRenameFolder(target, folderEditText)
+                                    else onMoveFolder(target, folderEditText)
+                                    folderEditTarget = null
+                                }, enabled = folderEditText.isNotBlank() || folderEditMode == "move") { Text("Simpan") }
+                            },
+                            dismissButton = { TextButton(onClick = { folderEditTarget = null }) { Text("Batal") } }
+                        )
                     }
                     if (savedMessagesReady && selectedPage == 1) {
                         Card {
