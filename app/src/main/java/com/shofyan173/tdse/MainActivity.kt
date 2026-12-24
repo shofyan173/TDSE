@@ -1109,7 +1109,7 @@ private fun TdseHome(
 
     MaterialTheme {
         Scaffold(topBar = { TopAppBar(title = { Text("TDSE Drive") }) }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!unlocked) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1120,31 +1120,46 @@ private fun TdseHome(
                         }
                     }
                 } else {
-                    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("TDSE Drive", style = MaterialTheme.typography.titleLarge)
-                            Text("Kelola file dan folder Telegram dalam satu ruang kerja.")
-                            Text("Koneksi: $connectionState", style = MaterialTheme.typography.labelMedium)
-                            Text("Status: $authorizationState", style = MaterialTheme.typography.bodySmall)
+                    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("TDSE Drive", style = MaterialTheme.typography.headlineSmall)
+                                    Text("Penyimpanan pribadi berbasis Telegram", style = MaterialTheme.typography.bodyMedium)
+                                }
+                                androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.AssistChip(onClick = { selectedPage = 2 },
+                                    label = { Text(if (authorizationState == "authorizationStateReady") "Telegram terhubung" else "Belum terhubung") },
+                                    leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Cloud, contentDescription = null) })
+                                Text(connectionState, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = MaterialTheme.shapes.large
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Button(onClick = { selectedPage = 1 }, modifier = Modifier.weight(1f)) {
-                                Text("Drive")
-                            }
-                            Button(onClick = { selectedPage = 2 }, modifier = Modifier.weight(1f)) {
-                                Text("API")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Folder", style = MaterialTheme.typography.labelMedium)
+                                Text("${folderChannels.size}", style = MaterialTheme.typography.headlineSmall)
+                                Text("Lokasi Drive", style = MaterialTheme.typography.labelSmall)
                             }
                         }
+                        Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("File terbuka", style = MaterialTheme.typography.labelMedium)
+                                Text("${remoteFiles.size}", style = MaterialTheme.typography.headlineSmall)
+                                Text(if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath.substringAfterLast('/'), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.FilterChip(selected = selectedPage == 1, onClick = { selectedPage = 1 },
+                            label = { Text("Drive") }, leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null) })
+                        androidx.compose.material3.FilterChip(selected = selectedPage == 2, onClick = { selectedPage = 2 },
+                            label = { Text("Pengaturan API") }, leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Settings, contentDescription = null) })
                     }
 
                     if (selectedPage == 2) {
@@ -1222,14 +1237,22 @@ private fun TdseHome(
                     if (selectedPage == 1) {
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Tambah file ke Drive", style = MaterialTheme.typography.titleMedium)
-                                Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                                    androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
-                                    Text(" Upload file")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Tambah ke Drive", style = MaterialTheme.typography.titleMedium)
+                                        Text("Unggah file atau satu folder beserta isinya", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    androidx.compose.material3.Icon(Icons.Rounded.AddToDrive, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                                 }
-                                Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
-                                    androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
-                                    Text(" Upload folder")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { picker.launch(arrayOf("*/*") }, modifier = Modifier.weight(1f)) {
+                                        androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
+                                        Text(" File")
+                                    }
+                                    androidx.compose.material3.OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.weight(1f)) {
+                                        androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null)
+                                        Text(" Folder")
+                                    }
                                 }
                                 if (selectedUris.isNotEmpty()) {
                                     Text("${selectedUris.size} file dipilih", style = MaterialTheme.typography.bodySmall)
@@ -1292,12 +1315,25 @@ private fun TdseHome(
                     if (authorizationState == "authorizationStateReady" && selectedPage == 1) {
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Folder Telegram", style = MaterialTheme.typography.titleMedium)
-                                Text("Setiap folder memiliki satu channel Telegram. Gunakan tanda / untuk membuat subfolder, misalnya Dokumen/Sekolah.", style = MaterialTheme.typography.bodySmall)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Folder saya", style = MaterialTheme.typography.titleMedium)
+                                        Text("Folder disimpan pada channel Telegram masing-masing", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    androidx.compose.material3.Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                                }
                                 Text("Channel boleh diarsipkan di Telegram. TDSE tetap mengaksesnya melalui Chat ID yang tersimpan.", style = MaterialTheme.typography.bodySmall)
                                 OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Nama folder baru") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Button(onClick = { onCreateFolder(newFolderName); newFolderName = "" }, enabled = newFolderName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Buat folder + channel Telegram") }
-                                if (folderChannels.isEmpty()) Text("Belum ada folder/channel TDSE.")
+                                if (folderChannels.isEmpty()) {
+                                    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.large) {
+                                        Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            androidx.compose.material3.Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                                            Text("Drive masih kosong", style = MaterialTheme.typography.titleSmall)
+                                            Text("Buat folder pertama untuk mulai mengatur file.", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
                                 folderChannels.toSortedMap().toList().chunked(2).forEach { pair ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         pair.forEach { (folder, chatId) ->
@@ -1345,8 +1381,14 @@ private fun TdseHome(
                                 Text("Penyimpanan Telegram · ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}", style = MaterialTheme.typography.bodySmall)
                                 Text("Daftar ini membaca file langsung dari channel Telegram yang dipilih.", style = MaterialTheme.typography.bodySmall)
                                 if (activeFolderPath.isBlank()) Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari di folder ini") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = globalSearchText, onValueChange = { globalSearchText = it }, label = { Text("Cari di seluruh Drive") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = globalSearchText, onValueChange = { globalSearchText = it },
+                                    label = { Text("Cari file di seluruh Drive") },
+                                    leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it },
+                                    label = { Text("Saring folder yang sedang dibuka") },
+                                    leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.FilterList, contentDescription = null) },
+                                    singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Button(
                                     onClick = {
                                         globalSearchBusy = true
