@@ -81,6 +81,14 @@ class TdlibEngine(
     private val pendingMessageTransferCounts = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val pendingMoveDeletes = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val pendingDeleteCallbacks = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
+    private data class GlobalSearchBatch(
+        val query: String,
+        val remaining: java.util.concurrent.atomic.AtomicInteger,
+        val results: MutableList<RemoteFile> = java.util.Collections.synchronizedList(mutableListOf()),
+        val errors: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf()),
+        val callback: (List<RemoteFile>, String?) -> Unit
+    )
+    private val pendingGlobalSearches = java.util.concurrent.ConcurrentHashMap<Long, GlobalSearchBatch>()
     private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     fun start() {
@@ -152,6 +160,30 @@ class TdlibEngine(
             .put("offset", 0)
             .put("limit", limit.coerceIn(1, 100))
             .put("only_local", false))
+    }
+
+    /** Search the latest 100 messages in Saved Messages and every known TDSE folder channel. */
+    fun searchStorageFiles(query: String, chatIds: Collection<Long>, callback: (List<RemoteFile>, String?) -> Unit) {
+        val cleanQuery = query.trim()
+        require(cleanQuery.isNotEmpty()) { "Masukkan nama file yang ingin dicari." }
+        val chats = chatIds.filter { it != 0L }.distinct()
+        require(chats.isNotEmpty()) { "Belum ada lokasi penyimpanan Telegram yang tersedia." }
+        val batch = GlobalSearchBatch(cleanQuery, java.util.concurrent.atomic.AtomicInteger(chats.size), callback = callback)
+        chats.forEach { chatId ->
+            val requestId = requestCounter.incrementAndGet()
+            pendingGlobalSearches[requestId] = batch
+            val request = JSONObject().put("@type", "getChatHistory")
+                .put("chat_id", chatId).put("from_message_id", 0L).put("offset", 0)
+                .put("limit", 100).put("only_local", false).put("@extra", requestId)
+            try { JsonClient.send(clientId, request.toString()) }
+            catch (error: Throwable) {
+                pendingGlobalSearches.remove(requestId)
+                batch.errors.add(error.message ?: "Gagal mencari di chat $chatId")
+                if (batch.remaining.decrementAndGet() == 0) {
+                    callback(batch.results.distinctBy { it.chatId to it.messageId }, batch.errors.firstOrNull())
+                }
+            }
+        }
     }
 
     fun downloadFile(fileId: Int) {
@@ -389,6 +421,12 @@ class TdlibEngine(
                 pendingMessageTransfers.remove(requestId)?.invoke(false, message)
                 pendingMoveDeletes.remove(requestId)?.invoke(false, message)
                 pendingDeleteCallbacks.remove(requestId)?.invoke(false, message)
+                pendingGlobalSearches.remove(requestId)?.let { batch ->
+                    batch.errors.add(message)
+                    if (batch.remaining.decrementAndGet() == 0) batch.callback(
+                        batch.results.distinctBy { it.chatId to it.messageId }, batch.errors.firstOrNull()
+                    )
+                }
                 if (deleteRequestId == requestId) {
                     deleteRequestId = -1
                     deleteMessageIds = emptyList()
@@ -458,6 +496,13 @@ class TdlibEngine(
             "messages" -> {
                 val messages = update.optJSONArray("messages")
                 val transferRequestId = update.optLong("@extra", -2L)
+                pendingGlobalSearches.remove(transferRequestId)?.let { batch ->
+                    batch.results.addAll(extractFiles(messages).filter { it.fileName.contains(batch.query, ignoreCase = true) })
+                    if (batch.remaining.decrementAndGet() == 0) batch.callback(
+                        batch.results.distinctBy { it.chatId to it.messageId }.sortedByDescending { it.dateUnix },
+                        batch.errors.firstOrNull()
+                    )
+                }
                 val transferCallback = pendingMessageTransfers.remove(transferRequestId)
                 val expectedCount = pendingMessageTransferCounts.remove(transferRequestId) ?: 0
                 if (transferCallback != null) {
