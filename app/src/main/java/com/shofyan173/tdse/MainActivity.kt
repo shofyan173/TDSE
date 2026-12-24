@@ -582,12 +582,21 @@ class MainActivity : FragmentActivity() {
 
     private fun searchAllStorage(query: String, callback: (List<RemoteFile>, String?) -> Unit) {
         val clean = query.trim()
-        if (clean.isBlank()) { errorMessage = "Masukkan nama file untuk pencarian global."; return }
-        if (authorizationState != "authorizationStateReady") { errorMessage = "Hubungkan Telegram terlebih dahulu."; return }
+        if (clean.isBlank()) {
+            callback(emptyList(), "Masukkan nama file untuk pencarian global.")
+            return
+        }
+        if (authorizationState != "authorizationStateReady") {
+            callback(emptyList(), "Hubungkan Telegram terlebih dahulu.")
+            return
+        }
         val chatIds = (listOf(savedMessagesChatId) + folderChannelMap.values).filter { it != 0L }.distinct()
         runCatching {
             engine?.searchStorageFiles(clean, chatIds, callback) ?: error("Mesin Telegram belum siap")
-        }.onFailure { errorMessage = it.message ?: "Pencarian global gagal dimulai." }
+        }.onFailure {
+            errorMessage = it.message ?: "Pencarian global gagal dimulai."
+            callback(emptyList(), errorMessage)
+        }
     }
 
     private fun loadMoreHistory() {
