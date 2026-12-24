@@ -325,7 +325,7 @@ class TdlibEngine(
     private fun sendManifestChunk(chatId: Long, generation: String, chunks: List<String>, index: Int,
         callback: (Boolean, String?) -> Unit) {
         if (index >= chunks.size) { callback(true, null); return }
-        val markerText = "TDSE_DRIVE_INDEX_V1|\${generation}|\${index}|\${chunks.size}|\${chunks[index]}"
+        val markerText = "TDSE_DRIVE_INDEX_V1|${generation}|${index}|${chunks.size}|${chunks[index]}"
         val formattedText = JSONObject().put("@type", "formattedText").put("text", markerText).put("entities", JSONArray())
         val content = JSONObject().put("@type", "inputMessageText").put("text", formattedText)
             .put("link_preview_options", JSONObject.NULL).put("clear_draft", false)
