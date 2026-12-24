@@ -95,6 +95,8 @@ class TdlibEngine(
         val pagesLeft: Int
     )
     private val pendingGlobalSearches = java.util.concurrent.ConcurrentHashMap<Long, GlobalSearchRequest>()
+    private val pendingManifestLoads = java.util.concurrent.ConcurrentHashMap<Long, (Map<String, Long>, String?) -> Unit>()
+    private val pendingManifestSends = java.util.concurrent.ConcurrentHashMap<Long, (Boolean, String?) -> Unit>()
     private val folderChannelChatIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     fun start() {
@@ -305,6 +307,95 @@ class TdlibEngine(
 
     fun registerFolderChannels(chatIds: Collection<Long>) { folderChannelChatIds.addAll(chatIds.filter { it != 0L }) }
 
+    /** Store folder paths and Telegram Chat IDs as a versioned index in Saved Messages. */
+    fun saveDriveManifest(chatId: Long, folders: Map<String, Long>, callback: (Boolean, String?) -> Unit) {
+        require(chatId != 0L) { "Saved Messages belum siap" }
+        val entries = JSONArray()
+        folders.toSortedMap().forEach { (path, id) ->
+            if (path.isNotBlank() && id != 0L) entries.put(JSONObject().put("path", path).put("chat_id", id))
+        }
+        val payload = JSONObject().put("version", 1).put("updated_at", System.currentTimeMillis())
+            .put("folders", entries).toString()
+        val encoded = Base64.encodeToString(payload.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val chunks = encoded.chunked(2400)
+        require(chunks.size <= 90) { "Indeks folder terlalu besar untuk satu versi." }
+        sendManifestChunk(chatId, java.util.UUID.randomUUID().toString(), chunks, 0, callback)
+    }
+
+    private fun sendManifestChunk(chatId: Long, generation: String, chunks: List<String>, index: Int,
+        callback: (Boolean, String?) -> Unit) {
+        if (index >= chunks.size) { callback(true, null); return }
+        val markerText = "TDSE_DRIVE_INDEX_V1|\${generation}|\${index}|\${chunks.size}|\${chunks[index]}"
+        val formattedText = JSONObject().put("@type", "formattedText").put("text", markerText).put("entities", JSONArray())
+        val content = JSONObject().put("@type", "inputMessageText").put("text", formattedText)
+            .put("link_preview_options", JSONObject.NULL).put("clear_draft", false)
+        val requestId = requestCounter.incrementAndGet()
+        pendingManifestSends[requestId] = { success, error ->
+            if (!success) callback(false, error) else sendManifestChunk(chatId, generation, chunks, index + 1, callback)
+        }
+        val request = JSONObject().put("@type", "sendMessage").put("chat_id", chatId)
+            .put("topic_id", JSONObject.NULL).put("reply_to", JSONObject.NULL).put("options", JSONObject.NULL)
+            .put("reply_markup", JSONObject.NULL).put("input_message_content", content).put("@extra", requestId)
+        try { JsonClient.send(clientId, request.toString()) }
+        catch (error: Throwable) {
+            pendingManifestSends.remove(requestId)
+            callback(false, error.message ?: "Gagal mengirim indeks folder")
+        }
+    }
+
+    /** Read recent Saved Messages and restore the newest complete manifest generation. */
+    fun loadDriveManifest(chatId: Long, callback: (Map<String, Long>, String?) -> Unit) {
+        require(chatId != 0L) { "Saved Messages belum siap" }
+        val requestId = requestCounter.incrementAndGet()
+        pendingManifestLoads[requestId] = callback
+        val request = JSONObject().put("@type", "getChatHistory").put("chat_id", chatId)
+            .put("from_message_id", 0).put("offset", 0).put("limit", 100)
+            .put("only_local", false).put("@extra", requestId)
+        try { JsonClient.send(clientId, request.toString()) }
+        catch (error: Throwable) {
+            pendingManifestLoads.remove(requestId)
+            callback(emptyMap(), error.message ?: "Gagal membaca indeks folder")
+        }
+    }
+
+    private fun parseDriveManifest(messages: JSONArray?): Map<String, Long> {
+        if (messages == null) return emptyMap()
+        data class ChunkSet(val count: Int, val parts: MutableMap<Int, String>)
+        val sets = linkedMapOf<String, ChunkSet>()
+        for (i in 0 until messages.length()) {
+            val message = messages.optJSONObject(i) ?: continue
+            val content = message.optJSONObject("content") ?: continue
+            if (content.optString("@type") != "messageText") continue
+            val body = content.optJSONObject("text")?.optString("text").orEmpty()
+            if (!body.startsWith("TDSE_DRIVE_INDEX_V1|")) continue
+            val fields = body.split('|', limit = 5)
+            if (fields.size != 5) continue
+            val generation = fields[1]
+            val index = fields[2].toIntOrNull() ?: continue
+            val count = fields[3].toIntOrNull() ?: continue
+            if (generation.isBlank() || count !in 1..90 || index !in 0 until count) continue
+            val set = sets.getOrPut(generation) { ChunkSet(count, linkedMapOf()) }
+            if (set.count == count) set.parts.putIfAbsent(index, fields[4])
+        }
+        for (set in sets.values) {
+            if (set.parts.size != set.count) continue
+            val encoded = (0 until set.count).joinToString("") { set.parts[it].orEmpty() }
+            val jsonText = runCatching { String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8) }.getOrNull() ?: continue
+            val json = runCatching { JSONObject(jsonText) }.getOrNull() ?: continue
+            if (json.optInt("version") != 1) continue
+            val folders = json.optJSONArray("folders") ?: continue
+            val restored = linkedMapOf<String, Long>()
+            for (i in 0 until folders.length()) {
+                val entry = folders.optJSONObject(i) ?: continue
+                val path = entry.optString("path").trim()
+                val id = entry.optLong("chat_id")
+                if (path.isNotBlank() && id != 0L) restored[path] = id
+            }
+            return restored
+        }
+        return emptyMap()
+    }
+
     private fun isStorageChat(chatId: Long): Boolean = chatId == savedMessagesChatId || folderChannelChatIds.contains(chatId)
 
     /** Create a private Telegram broadcast channel owned by the connected account. */
@@ -452,6 +543,8 @@ class TdlibEngine(
                 pendingDeleteCallbacks.remove(requestId)?.invoke(false, message)
                 val searchRequest = pendingGlobalSearches.remove(requestId)
                 searchRequest?.let { search -> completeGlobalSearchChat(search.batch, message) }
+                pendingManifestLoads.remove(requestId)?.invoke(emptyMap(), message)
+                pendingManifestSends.remove(requestId)?.invoke(false, message)
                 if (deleteRequestId == requestId) {
                     deleteRequestId = -1
                     deleteMessageIds = emptyList()
@@ -532,6 +625,7 @@ class TdlibEngine(
                 val messages = update.optJSONArray("messages")
                 val transferRequestId = update.optLong("@extra", -2L)
                 pendingGlobalSearches.remove(transferRequestId)?.let { search -> handleGlobalSearchPage(search, messages) }
+                pendingManifestLoads.remove(transferRequestId)?.let { callback -> callback(parseDriveManifest(messages), null) }
                 val transferCallback = pendingMessageTransfers.remove(transferRequestId)
                 val expectedCount = pendingMessageTransferCounts.remove(transferRequestId) ?: 0
                 if (transferCallback != null) {
@@ -554,6 +648,7 @@ class TdlibEngine(
             }
             "message" -> {
                 val requestId = update.optLong("@extra", -2L)
+                pendingManifestSends.remove(requestId)?.invoke(true, null)
                 val pendingPath = uploadRequestPaths.remove(requestId)
                 val fileId = uploadFileIdFromMessage(update)
                 if (!pendingPath.isNullOrBlank() && fileId > 0) uploadFilePaths[fileId] = pendingPath
