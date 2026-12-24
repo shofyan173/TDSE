@@ -170,6 +170,7 @@ class MainActivity : FragmentActivity() {
                 onLogout = { logoutTelegram() },
                 onLoadMore = { loadMoreHistory() },
                 onRefresh = { refreshHistory() },
+                onSearchAll = { query, callback -> searchAllStorage(query) { files, error -> runOnUiThread { callback(files, error) } } },
                 onUpload = { uris -> uploadSelectedFiles(uris) },
                 onUploadFolder = { uri -> uploadSelectedFolder(uri) },
                 folderChannels = folderChannelEntries,
@@ -579,6 +580,16 @@ class MainActivity : FragmentActivity() {
             }
     }
 
+    private fun searchAllStorage(query: String, callback: (List<RemoteFile>, String?) -> Unit) {
+        val clean = query.trim()
+        if (clean.isBlank()) { errorMessage = "Masukkan nama file untuk pencarian global."; return }
+        if (authorizationState != "authorizationStateReady") { errorMessage = "Hubungkan Telegram terlebih dahulu."; return }
+        val chatIds = (listOf(savedMessagesChatId) + folderChannelMap.values).filter { it != 0L }.distinct()
+        runCatching {
+            engine?.searchStorageFiles(clean, chatIds, callback) ?: error("Mesin Telegram belum siap")
+        }.onFailure { errorMessage = it.message ?: "Pencarian global gagal dimulai." }
+    }
+
     private fun loadMoreHistory() {
         if (logoutRequested || historyLoading || !historyHasMore || savedMessagesChatId == 0L) return
         historyLoading = true
@@ -959,6 +970,7 @@ private fun TdseHome(
     onLogout: () -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
+    onSearchAll: (String, (List<RemoteFile>, String?) -> Unit) -> Unit,
     onUpload: (List<Uri>) -> Unit,
     onUploadFolder: (Uri) -> Unit,
     folderChannels: Map<String, Long>,
@@ -979,6 +991,10 @@ private fun TdseHome(
     var newFolderName by remember { mutableStateOf("") }
     var selectedPage by remember { mutableIntStateOf(1) }
     var fileSearch by remember { mutableStateOf("") }
+    var globalSearchText by remember { mutableStateOf("") }
+    var globalSearchResults by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
+    var globalSearchBusy by remember { mutableStateOf(false) }
+    var globalSearchMessage by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("Semua") }
     var newestFirst by remember { mutableStateOf(true) }
     var sortMode by remember { mutableStateOf("Terbaru") }
@@ -1275,7 +1291,44 @@ private fun TdseHome(
                                 Text("Penyimpanan Telegram · ${if (activeFolderPath.isBlank()) "Pesan Tersimpan" else activeFolderPath}", style = MaterialTheme.typography.bodySmall)
                                 Text("Daftar ini membaca file langsung dari channel Telegram yang dipilih.", style = MaterialTheme.typography.bodySmall)
                                 if (activeFolderPath.isBlank()) Text("Pesan Tersimpan adalah Cloud Chat, bukan Secret Chat end-to-end. Hindari menyimpan dokumen yang sangat sensitif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari nama file") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, label = { Text("Cari di folder ini") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = globalSearchText, onValueChange = { globalSearchText = it }, label = { Text("Cari di seluruh Drive") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Button(
+                                    onClick = {
+                                        globalSearchBusy = true
+                                        globalSearchResults = emptyList()
+                                        globalSearchMessage = "Mencari 100 pesan terbaru di setiap folder Telegram…"
+                                        onSearchAll(globalSearchText) { results, error ->
+                                            globalSearchResults = results
+                                            globalSearchBusy = false
+                                            globalSearchMessage = if (error == null) "Ditemukan ${results.size} file." else "Pencarian selesai sebagian: ${results.size} file. $error"
+                                        }
+                                    },
+                                    enabled = globalSearchText.isNotBlank() && !globalSearchBusy && authorizationState == "authorizationStateReady",
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(if (globalSearchBusy) "Mencari…" else "Cari di semua folder") }
+                                if (globalSearchMessage.isNotBlank()) Text(globalSearchMessage, style = MaterialTheme.typography.bodySmall)
+                                if (globalSearchResults.isNotEmpty()) {
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("Hasil pencarian global", style = MaterialTheme.typography.titleSmall)
+                                            globalSearchResults.forEach { result ->
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(result.fileName, style = MaterialTheme.typography.bodyMedium)
+                                                    val location = folderChannels.entries.firstOrNull { it.value == result.chatId }?.key ?: if (result.chatId == savedMessagesChatId) "Pesan Tersimpan" else "Channel Telegram"
+                                                    Text("$location · ${android.text.format.Formatter.formatFileSize(context, result.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        TextButton(onClick = { detailFile = result }) { Text("Detail") }
+                                                        TextButton(onClick = { onDownload(result) }) { Text("Unduh") }
+                                                        if (result.mediaType == "messagePhoto") TextButton(onClick = { onPreviewPhoto(result) }) { Text("Pratinjau") }
+                                                        else if (result.mediaType in setOf("messageVideo", "messageVideoNote", "messageAnimation")) TextButton(onClick = { onPreviewVideo(result) }) { Text("Putar") }
+                                                    }
+                                                }
+                                                androidx.compose.material3.HorizontalDivider()
+                                            }
+                                        }
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("Semua", "Foto", "Video", "Dokumen", "Audio").forEach { category ->
                                         androidx.compose.material3.FilterChip(selected = categoryFilter == category, onClick = { categoryFilter = category }, label = { Text(category) })
