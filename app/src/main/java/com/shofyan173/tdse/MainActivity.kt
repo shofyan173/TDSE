@@ -105,6 +105,9 @@ class MainActivity : FragmentActivity() {
     private val retryableUploads = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, String>>()
     private val pendingRenames = java.util.concurrent.ConcurrentHashMap<Int, Pair<RemoteFile, String>>()
     private val renameOldByUploadPath = java.util.concurrent.ConcurrentHashMap<String, RemoteFile>()
+    private data class QueuedUpload(val path: String, val mimeType: String, val caption: String, val targetChatId: Long)
+    private val uploadQueue = java.util.concurrent.ConcurrentLinkedQueue<QueuedUpload>()
+    @Volatile private var activeQueuedUploadPath: String? = null
     private val thumbnailMessageByFileId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val photoPreviewFileIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     private var fullPhotoPreviewPath by mutableStateOf<String?>(null)
@@ -468,7 +471,11 @@ class MainActivity : FragmentActivity() {
                 override fun onUploadMessageSent(localPath: String, messageId: Long, chatId: Long) {
                     runOnUiThread {
                         val canonicalPath = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
-                        val oldFile = renameOldByUploadPath.remove(canonicalPath) ?: return@runOnUiThread
+                        val oldFile = renameOldByUploadPath.remove(canonicalPath)
+                        if (oldFile == null) {
+                            finishQueuedUpload(localPath)
+                            return@runOnUiThread
+                        }
                         runCatching {
                             engine?.deleteMessages(oldFile.chatId, listOf(oldFile.messageId)) { deleted, message ->
                                 runOnUiThread {
@@ -537,6 +544,7 @@ class MainActivity : FragmentActivity() {
                         }
                         errorMessage = "Unggahan gagal: $message"
                         transferMessage = "Unggahan gagal"
+                        finishQueuedUpload(localPath)
                     }
                 }
                 override fun onMessagesDeleted(messageIds: List<Long>) {
@@ -705,6 +713,46 @@ class MainActivity : FragmentActivity() {
         return FolderUploadPlan(result, folderPaths.toList())
     }
 
+    /** Add prepared files to one serialized queue; TDLib uploads are started one at a time. */
+    private fun startNextQueuedUpload() {
+        synchronized(uploadQueue) {
+            if (activeQueuedUploadPath != null) return
+            val next = uploadQueue.poll() ?: return
+            activeQueuedUploadPath = next.path
+            runCatching {
+                engine?.uploadMedia(next.path, next.mimeType, next.caption, next.targetChatId)
+                    ?: error("Mesin Telegram belum siap")
+                runOnUiThread { transferMessage = "Antrean upload: ${File(next.path).name}" }
+            }.onFailure { error ->
+                val canonical = runCatching { File(next.path).canonicalPath }.getOrDefault(next.path)
+                val historyId = uploadHistoryByPath.remove(canonical)
+                if (historyId != null) {
+                    val record = transferHistory.recent(500).firstOrNull { it.id == historyId }
+                    transferHistory.update(historyId, TransferState.FAILED, record?.transferredBytes ?: 0L,
+                        record?.totalBytes ?: 0L, error.message ?: "Upload gagal dimulai")
+                }
+                activeQueuedUploadPath = null
+                runOnUiThread {
+                    refreshTransferHistory()
+                    errorMessage = error.message ?: "Upload gagal dimulai"
+                    startNextQueuedUpload()
+                }
+            }
+        }
+    }
+
+    private fun finishQueuedUpload(localPath: String) {
+        val canonical = runCatching { File(localPath).canonicalPath }.getOrDefault(localPath)
+        synchronized(uploadQueue) {
+            if (activeQueuedUploadPath == canonical || activeQueuedUploadPath == localPath) {
+                activeQueuedUploadPath = null
+            } else {
+                return
+            }
+        }
+        startNextQueuedUpload()
+    }
+
     private fun uploadSources(sources: List<FolderUploadSource>, folderChannels: Map<String, Long>? = null) {
         if (logoutRequested) return
         if (authorizationState != "authorizationStateReady" || sources.isEmpty()) {
@@ -720,35 +768,34 @@ class MainActivity : FragmentActivity() {
                 }
             }
             sources.forEach { source ->
-                val uri = source.uri
                 runCatching {
-                    val originalName = queryDisplayName(uri)
-                    val mimeType = contentResolver.getType(uri).orEmpty()
+                    val originalName = queryDisplayName(source.uri)
+                    val mimeType = contentResolver.getType(source.uri).orEmpty()
                     val name = ensureFileExtension(originalName, mimeType)
                     val directory = File(filesDir, "tdse_uploads").apply { mkdirs() }
                     val safeName = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100)
                     val uploadFolder = File(directory, UUID.randomUUID().toString()).apply { mkdirs() }
                     val target = File(uploadFolder, safeName.ifBlank { "file.bin" })
-                    contentResolver.openInputStream(uri)?.use { input ->
+                    contentResolver.openInputStream(source.uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
                     } ?: error("Tidak dapat membaca file yang dipilih")
+                    val targetChatId = if (folderChannels == null) savedMessagesChatId
+                        else folderChannels[source.relativePath.substringBeforeLast("/")]
+                            ?: error("Channel folder tidak ditemukan")
                     val historyId = transferHistory.add(name, TransferDirection.UPLOAD, target.length())
                     transferHistory.updateUploadSource(historyId, target.canonicalPath, mimeType)
-                    transferHistory.update(historyId, TransferState.RUNNING, 0L, target.length())
+                    transferHistory.update(historyId, TransferState.QUEUED, 0L, target.length())
                     uploadHistoryByPath[target.canonicalPath] = historyId
                     retryableUploads[historyId] = target.canonicalPath to mimeType
-                    runOnUiThread { refreshTransferHistory(); transferMessage = "Mengunggah: $name" }
-                    try {
-                        engine?.uploadMedia(target.absolutePath, mimeType, source.relativePath.take(900), if (folderChannels == null) savedMessagesChatId else folderChannels[source.relativePath.substringBeforeLast("/") ] ?: error("Channel folder tidak ditemukan"))
-                            ?: error("Mesin Telegram belum siap")
-                    } catch (error: Throwable) {
-                        transferHistory.update(historyId, TransferState.FAILED, 0L, target.length(), error.message ?: "Unggah gagal")
-                        runOnUiThread { refreshTransferHistory(); errorMessage = error.message ?: "Gagal mengunggah $name" }
+                    synchronized(uploadQueue) {
+                        uploadQueue.add(QueuedUpload(target.canonicalPath, mimeType, source.relativePath.take(900), targetChatId))
                     }
+                    runOnUiThread { refreshTransferHistory(); transferMessage = "${sources.size} file masuk antrean upload." }
                 }.onFailure {
                     runOnUiThread { errorMessage = it.message ?: "Gagal menyiapkan file untuk diunggah" }
                 }
             }
+            startNextQueuedUpload()
         }.start()
     }
 
