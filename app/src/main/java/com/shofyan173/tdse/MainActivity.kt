@@ -931,14 +931,14 @@ class MainActivity : FragmentActivity() {
 
     private fun restoreRetryableUploads() {
         transferHistory.recent(500)
-            .filter { it.direction == TransferDirection.UPLOAD && it.state in setOf(TransferState.FAILED, TransferState.RUNNING) }
+            .filter { it.direction == TransferDirection.UPLOAD && it.state in setOf(TransferState.QUEUED, TransferState.FAILED, TransferState.RUNNING) }
             .forEach { record ->
                 val path = record.sourcePath ?: return@forEach
                 val file = File(path)
                 if (file.isFile && file.length() > 0L) {
-                    if (record.state == TransferState.RUNNING) {
+                    if (record.state != TransferState.FAILED) {
                         transferHistory.update(record.id, TransferState.FAILED, record.transferredBytes,
-                            record.totalBytes, "Aplikasi berhenti saat unggahan berlangsung. Coba ulang unggahan.")
+                            record.totalBytes, "Antrean upload terhenti saat aplikasi ditutup. File sumber dipertahankan; tekan Coba lagi.")
                     }
                     retryableUploads[record.id] = file.canonicalPath to record.mimeType.orEmpty()
                 } else {
