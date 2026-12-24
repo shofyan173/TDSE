@@ -445,7 +445,7 @@ class TdlibEngine(
             }
             "error" -> {
                 val requestId = update.optLong("@extra", -2L)
-                val message = update.optString("message", "Telegram menolak operasi file").take(300)
+                val message = update.optString("message", "Permintaan Telegram gagal").take(300)
                 pendingMessageTransferCounts.remove(requestId)
                 pendingMessageTransfers.remove(requestId)?.invoke(false, message)
                 pendingMoveDeletes.remove(requestId)?.invoke(false, message)
@@ -454,6 +454,16 @@ class TdlibEngine(
                 if (deleteRequestId == requestId) {
                     deleteRequestId = -1
                     deleteMessageIds = emptyList()
+                }
+                val uploadPath = uploadRequestPaths.remove(requestId)
+                val downloadFileId = downloadRequestFiles.remove(requestId)
+                val channelCallback = pendingChannelCreates.remove(requestId)
+                when {
+                    channelCallback != null -> channelCallback(null, message)
+                    !uploadPath.isNullOrBlank() -> listener.onUploadFailed(uploadPath, message)
+                    downloadFileId != null -> listener.onDownloadFailed(downloadFileId, message)
+                    pendingGlobalSearches.containsKey(requestId) -> Unit
+                    else -> listener.onError(message)
                 }
             }
             "updateMessageSendFailed" -> {
@@ -571,19 +581,6 @@ class TdlibEngine(
                         listener.onSavedMessagesReady(savedMessagesChatId)
                         requestChatHistory(savedMessagesChatId)
                     }
-                }
-            }
-            "error" -> {
-                val requestId = update.optLong("@extra", -2L)
-                val uploadPath = uploadRequestPaths.remove(requestId)
-                val downloadFileId = downloadRequestFiles.remove(requestId)
-                val channelCallback = pendingChannelCreates.remove(requestId)
-                val message = update.optString("message", "Permintaan Telegram gagal").take(300)
-                when {
-                    channelCallback != null -> channelCallback(null, message)
-                    !uploadPath.isNullOrBlank() -> listener.onUploadFailed(uploadPath, message)
-                    downloadFileId != null -> listener.onDownloadFailed(downloadFileId, message)
-                    else -> listener.onError(message)
                 }
             }
         }
