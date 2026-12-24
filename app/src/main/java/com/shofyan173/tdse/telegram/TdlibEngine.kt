@@ -450,7 +450,8 @@ class TdlibEngine(
                 pendingMessageTransfers.remove(requestId)?.invoke(false, message)
                 pendingMoveDeletes.remove(requestId)?.invoke(false, message)
                 pendingDeleteCallbacks.remove(requestId)?.invoke(false, message)
-                pendingGlobalSearches.remove(requestId)?.let { search -> completeGlobalSearchChat(search.batch, message) }
+                val searchRequest = pendingGlobalSearches.remove(requestId)
+                searchRequest?.let { search -> completeGlobalSearchChat(search.batch, message) }
                 if (deleteRequestId == requestId) {
                     deleteRequestId = -1
                     deleteMessageIds = emptyList()
@@ -462,7 +463,7 @@ class TdlibEngine(
                     channelCallback != null -> channelCallback(null, message)
                     !uploadPath.isNullOrBlank() -> listener.onUploadFailed(uploadPath, message)
                     downloadFileId != null -> listener.onDownloadFailed(downloadFileId, message)
-                    pendingGlobalSearches.containsKey(requestId) -> Unit
+                    searchRequest != null -> Unit
                     else -> listener.onError(message)
                 }
             }
