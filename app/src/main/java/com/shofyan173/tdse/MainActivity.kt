@@ -1245,7 +1245,7 @@ private fun TdseHome(
                                     androidx.compose.material3.Icon(Icons.Rounded.AddToDrive, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { picker.launch(arrayOf("*/*") }, modifier = Modifier.weight(1f)) {
+                                    Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) {
                                         androidx.compose.material3.Icon(Icons.Rounded.Upload, contentDescription = null)
                                         Text(" File")
                                     }
