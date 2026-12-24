@@ -66,6 +66,10 @@ Last updated: 2026-12-24
 - CI success confirms native build, Gradle compilation, and APK packaging only. It does not prove Telegram runtime behavior or replace testing on physical Android devices.
 - Earlier run #209 passed for commit `ff3be94ab408aee4e9c8698e7578dffeb789c033`, validating the v1→v2 transfer database migration and persisted download retry references at compile/package level.
 
+## Device verification
+
+- Manual real-device/account test matrix: [`DEVICE_TEST_PLAN.md`](DEVICE_TEST_PLAN.md). Fresh-install recovery, archived-channel access, interrupted transfers, previews, app lock, and ABI coverage remain unverified until the checklist is run on physical devices.
+
 ## Release gate
 
 A build is not considered ready until CI passes for the latest source, Telegram login works end-to-end against a test account, file transfer is verified, app lock/relock and recovery are tested on devices, and a signed release APK is produced.
@@ -74,4 +78,4 @@ A build is not considered ready until CI passes for the latest source, Telegram 
 
 - Manifest integrity is checked by generation, chunk count, Base64 decoding, and JSON version. Incomplete or malformed generations are ignored; if no usable Telegram manifest exists, the app can seed it from the local folder map.
 - A formal conflict-resolution UI and manifest tombstone/deletion recovery remain future hardening work. Recovery pagination is bounded to 5,000 messages; very old manifests beyond that window require manual recovery.
-- Folder rename/move/delete management is not yet implemented as a full folder-level operation; current rename support applies to files.
+- Folder rename and move now remap the selected folder path and all descendant paths while preserving Telegram Chat IDs, then sync the updated manifest to Saved Messages. Folder deletion is intentionally not exposed yet: deleting only the index would orphan channel contents, while deleting Telegram channels requires a separate destructive confirmation and recovery design.
