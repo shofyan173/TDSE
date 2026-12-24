@@ -721,6 +721,12 @@ class MainActivity : FragmentActivity() {
             if (activeQueuedUploadPath != null) return
             val next = uploadQueue.poll() ?: return
             activeQueuedUploadPath = next.path
+            val historyId = uploadHistoryByPath[next.path]
+            if (historyId != null) {
+                val total = runCatching { File(next.path).length() }.getOrDefault(0L)
+                transferHistory.update(historyId, TransferState.RUNNING, 0L, total)
+                refreshTransferHistory()
+            }
             runCatching {
                 engine?.uploadMedia(next.path, next.mimeType, next.caption, next.targetChatId)
                     ?: error("Mesin Telegram belum siap")
